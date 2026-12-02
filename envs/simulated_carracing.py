@@ -5,8 +5,8 @@ import argparse
 from os.path import join, exists
 import torch
 from torch.distributions.categorical import Categorical
-import gym
-from gym import spaces
+import gymnasium as gym
+from gymnasium import spaces
 from models.vae import VAE
 from models.mdrnn import MDRNNCell
 from utils.misc import LSIZE, RSIZE, RED_SIZE
