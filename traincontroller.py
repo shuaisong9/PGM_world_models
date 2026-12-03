@@ -34,6 +34,9 @@ parser.add_argument('--max-workers', type=int, help='Maximum number of workers.'
                     default=32)
 args = parser.parse_args()
 
+import wandb
+wandb.init(project="pgm-world-models", name="controller", config=vars(args))
+
 # Max number of workers. M
 
 # multiprocessing variables
@@ -188,11 +191,16 @@ while not es.stop():
         pbar.close()
 
     es.tell(solutions, r_list)
+    returns = -np.array(r_list)  # CMA-ES minimizes, so r_list holds negated returns
+    wandb.log({"generation": epoch, "return/mean": returns.mean(),
+               "return/max": returns.max(), "return/min": returns.min(),
+               "cma/sigma": es.sigma}, step=epoch)
     es.disp()
 
     # evaluation and saving
     if epoch % log_step == log_step - 1:
         best_params, best, std_best = evaluate(solutions, r_list)
+        wandb.log({"eval/return": -best, "eval/std": std_best}, step=epoch)
         print("Current evaluation: {}".format(best))
         if not cur_best or cur_best > best:
             cur_best = best
@@ -211,4 +219,5 @@ while not es.stop():
     epoch += 1
 
 es.result_pretty()
+wandb.finish()
 e_queue.put('EOP')

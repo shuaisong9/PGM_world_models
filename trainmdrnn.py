@@ -28,6 +28,9 @@ parser.add_argument('--include_reward', action='store_true',
                     help="Add a reward modelisation term to the loss.")
 args = parser.parse_args()
 
+import wandb
+wandb.init(project="pgm-world-models", name="mdrnn", config=vars(args))
+
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 # constants
@@ -191,7 +194,9 @@ def data_pass(epoch, train, include_reward): # pylint: disable=too-many-locals
                                  gmm=cum_gmm / LSIZE / (i + 1), mse=cum_mse / (i + 1)))
         pbar.update(BSIZE)
     pbar.close()
-    return cum_loss * BSIZE / len(loader.dataset)
+    n = i + 1
+    return {"loss": cum_loss * BSIZE / len(loader.dataset),
+            "gmm": cum_gmm / LSIZE / n, "bce": cum_bce / n, "mse": cum_mse / n}
 
 
 train = partial(data_pass, train=True, include_reward=args.include_reward)
@@ -199,8 +204,13 @@ test = partial(data_pass, train=False, include_reward=args.include_reward)
 
 cur_best = None
 for e in range(epochs):
-    train(e)
-    test_loss = test(e)
+    train_losses = train(e)
+    test_losses = test(e)
+    test_loss = test_losses["loss"]
+    wandb.log({"epoch": e,
+               **{f"train/{k}": v for k, v in train_losses.items()},
+               **{f"test/{k}": v for k, v in test_losses.items()},
+               "lr": optimizer.param_groups[0]["lr"]}, step=e)
     scheduler.step(test_loss)
     earlystopping.step(test_loss)
 
@@ -220,3 +230,5 @@ for e in range(epochs):
     if earlystopping.stop:
         print("End of Training because of early stopping at epoch {}".format(e))
         break
+
+wandb.finish()

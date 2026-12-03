@@ -32,6 +32,9 @@ parser.add_argument('--nosamples', action='store_true',
 
 
 args = parser.parse_args()
+
+import wandb
+wandb.init(project="pgm-world-models", name="vae", config=vars(args))
 cuda = torch.cuda.is_available()
 
 
@@ -102,8 +105,9 @@ def train(epoch):
                 100. * batch_idx / len(train_loader),
                 loss.item() / len(data)))
 
-    print('====> Epoch: {} Average loss: {:.4f}'.format(
-        epoch, train_loss / len(train_loader.dataset)))
+    avg_loss = train_loss / len(train_loader.dataset)
+    print('====> Epoch: {} Average loss: {:.4f}'.format(epoch, avg_loss))
+    return avg_loss
 
 
 def test():
@@ -143,8 +147,10 @@ if not args.noreload and exists(reload_file):
 cur_best = None
 
 for epoch in range(1, args.epochs + 1):
-    train(epoch)
+    train_loss = train(epoch)
     test_loss = test()
+    wandb.log({"epoch": epoch, "train/loss": train_loss, "test/loss": test_loss,
+               "lr": optimizer.param_groups[0]["lr"]}, step=epoch)
     scheduler.step(test_loss)
     earlystopping.step(test_loss)
 
@@ -172,7 +178,11 @@ for epoch in range(1, args.epochs + 1):
             sample = model.decoder(sample).cpu()
             save_image(sample.view(64, 3, RED_SIZE, RED_SIZE),
                        join(vae_dir, 'samples/sample_' + str(epoch) + '.png'))
+            wandb.log({"samples": wandb.Image(
+                join(vae_dir, 'samples/sample_' + str(epoch) + '.png'))}, step=epoch)
 
     if earlystopping.stop:
         print("End of Training because of early stopping at epoch {}".format(epoch))
         break
+
+wandb.finish()
