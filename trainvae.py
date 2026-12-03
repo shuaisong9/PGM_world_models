@@ -2,6 +2,7 @@
 import argparse
 from os.path import join, exists
 from os import mkdir
+import os
 
 import torch
 import torch.utils.data
@@ -37,13 +38,11 @@ import wandb
 wandb.init(config=vars(args))
 cuda = torch.cuda.is_available()
 
-
 torch.manual_seed(123)
 # Fix numeric divergence due to bug in Cudnn
 torch.backends.cudnn.benchmark = True
 
 device = torch.device("cuda" if cuda else "cpu")
-
 
 transform_train = transforms.Compose([
     transforms.ToPILImage(),
@@ -58,14 +57,13 @@ transform_test = transforms.Compose([
     transforms.ToTensor(),
 ])
 
-dataset_train = RolloutObservationDataset('datasets/carracing',
-                                          transform_train, train=True)
-dataset_test = RolloutObservationDataset('datasets/carracing',
-                                         transform_test, train=False)
+DATA = os.path.join(os.environ.get("SLURM_TMPDIR", "."), "datasets/carracing")
+dataset_train = RolloutObservationDataset(DATA, transform_train, train=True)
+dataset_test = RolloutObservationDataset(DATA,transform_test, train=False)
 train_loader = torch.utils.data.DataLoader(
-    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=2)
+    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=8)
 test_loader = torch.utils.data.DataLoader(
-    dataset_test, batch_size=args.batch_size, shuffle=True, num_workers=2)
+    dataset_test, batch_size=args.batch_size, shuffle=True, num_workers=8)
 
 
 model = VAE(3, LSIZE).to(device)
