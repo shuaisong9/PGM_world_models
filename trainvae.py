@@ -4,6 +4,7 @@ from os.path import join, exists
 from os import mkdir
 import os
 
+from tqdm import tqdm
 import torch
 import torch.utils.data
 from torch import optim
@@ -89,7 +90,8 @@ def train(epoch):
     model.train()
     dataset_train.load_next_buffer()
     train_loss = 0
-    for batch_idx, data in enumerate(train_loader):
+    pbar = tqdm(train_loader, desc=f"Epoch {epoch:4d}", ncols=110, mininterval=5)
+    for data in pbar:
         data = data.to(device)
         optimizer.zero_grad()
         recon_batch, mu, logvar = model(data)
@@ -97,16 +99,8 @@ def train(epoch):
         loss.backward()
         train_loss += loss.item()
         optimizer.step()
-        if batch_idx % 20 == 0:
-            print('Train Epoch: {} [{}/{} ({:.0f}%)]\tLoss: {:.6f}'.format(
-                epoch, batch_idx * len(data), len(train_loader.dataset),
-                100. * batch_idx / len(train_loader),
-                loss.item() / len(data)))
-
-    avg_loss = train_loss / len(train_loader.dataset)
-    print('====> Epoch: {} Average loss: {:.4f}'.format(epoch, avg_loss))
-    return avg_loss
-
+        pbar.set_postfix(loss=f"{loss.item() / len(data):.3f}", refresh=False)
+    return train_loss / len(train_loader.dataset), pbar
 
 def test():
     """ One test epoch """
@@ -145,8 +139,11 @@ if not args.noreload and exists(reload_file):
 cur_best = None
 
 for epoch in range(1, args.epochs + 1):
-    train_loss = train(epoch)
+    train_loss, pbar = train(epoch)
     test_loss = test()
+    pbar.set_postfix(train=f"{train_loss:.3f}", test=f"{test_loss:.3f}",
+                     lr=f"{optimizer.param_groups[0]['lr']:.0e}")
+    pbar.close()
     wandb.log({"epoch": epoch, "train/loss": train_loss, "test/loss": test_loss,
                "lr": optimizer.param_groups[0]["lr"]}, step=epoch)
     scheduler.step(test_loss)
