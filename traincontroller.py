@@ -35,7 +35,7 @@ parser.add_argument('--max-workers', type=int, help='Maximum number of workers.'
 args = parser.parse_args()
 
 import wandb
-wandb.init(project="pgm-world-models", name="controller", config=vars(args))
+wandb.init(config=vars(args))
 
 # Max number of workers. M
 

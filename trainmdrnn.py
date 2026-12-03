@@ -29,7 +29,7 @@ parser.add_argument('--include_reward', action='store_true',
 args = parser.parse_args()
 
 import wandb
-wandb.init(project="pgm-world-models", name="mdrnn", config=vars(args))
+wandb.init(config=vars(args))
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 

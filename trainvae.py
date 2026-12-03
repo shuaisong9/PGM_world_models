@@ -34,7 +34,7 @@ parser.add_argument('--nosamples', action='store_true',
 args = parser.parse_args()
 
 import wandb
-wandb.init(project="pgm-world-models", name="vae", config=vars(args))
+wandb.init(config=vars(args))
 cuda = torch.cuda.is_available()
 
 
