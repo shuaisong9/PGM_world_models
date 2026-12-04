@@ -83,7 +83,8 @@ def sample_gmm(mus, sigmas, logpi, tau, mode=False):
 
 
 with torch.no_grad():
-    mu, logsigma = vae.encoder(obs)
+    mu, logsigma = vae.encoder(obs.contiguous())
+    # mu, logsigma = vae.encoder(obs)
     z_real = mu  # use encoder means as "ground truth" latents (no sampling noise)
 
     def rollout(mode):
