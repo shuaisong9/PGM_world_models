@@ -18,7 +18,7 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=controller
 export WANDB_NAME=controller-${SLURM_JOB_ID}
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=controller
 
 xvfb-run -a -s "-screen 0 1400x900x24" \
     python traincontroller.py --logdir exp_dir --n-samples 4 --pop-size 4 --target-return 950

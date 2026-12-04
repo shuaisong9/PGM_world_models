@@ -18,7 +18,7 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=vae
 export WANDB_NAME=vae-${SLURM_JOB_ID}
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=vision
 
 # copies the training set to the local temp directory
 mkdir -p $SLURM_TMPDIR/datasets

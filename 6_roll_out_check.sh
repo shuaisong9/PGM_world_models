@@ -22,7 +22,7 @@ source ~/scratch/envs/pgm-env/bin/activate
 export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=rollout_check
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=rollout
 
 # Default: last rollout in sorted order, which falls in the MDRNN test split
 ROLLOUT=${ROLLOUT:-$(ls datasets/carracing/thread_*/rollout_*.npz | sort | tail -n 1)}

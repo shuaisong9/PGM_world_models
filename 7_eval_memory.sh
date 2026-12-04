@@ -23,7 +23,7 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=eval_memory
 export WANDB_NAME=eval_memory-${SLURM_JOB_ID:-local}
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=memory
 
 if [[ -n "${MODELS:-}" ]]; then
     python eval_memory.py --logdir exp_dir --models $MODELS

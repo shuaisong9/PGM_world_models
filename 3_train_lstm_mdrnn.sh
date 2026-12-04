@@ -18,6 +18,6 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=lstm_mdrnn
 export WANDB_NAME=lstm_mdrnn-${SLURM_JOB_ID:-local}
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=memory
 
 python train_lstm_mdrnn.py --logdir exp_dir

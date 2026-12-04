@@ -18,7 +18,7 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=ensemble
 export WANDB_NAME=ensemble-${SLURM_JOB_ID:-local}
-export WANDB_RUN_GROUP=${WANDB_RUN_GROUP:-pipeline-default}
+export WANDB_RUN_GROUP=memory
 
 # BASE: lstm_mdrnn (default) | ssm_mdrnn | lstm_diffusion | ssm_diffusion
 BASE=${BASE:-lstm_mdrnn}
