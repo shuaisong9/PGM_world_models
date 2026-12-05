@@ -3,9 +3,8 @@
 #SBATCH --error=log/job_7_eval_memory_error.txt
 #SBATCH --output=log/job_7_eval_memory_output.txt
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=16G
+#SBATCH --mem=6G
 #SBATCH --gres=gpu:1
-#SBATCH --time=02:00:00
 #SBATCH --partition=long
 
 # Scores the original MDRNN (exp_dir/mdrnn, no retraining) and every model in
@@ -23,7 +22,7 @@ export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=eval_memory
 export WANDB_NAME=eval_memory-${SLURM_JOB_ID:-local}
-export WANDB_RUN_GROUP=memory
+export WANDB_RUN_GROUP=evaluation_memory
 
 if [[ -n "${MODELS:-}" ]]; then
     python eval_memory.py --logdir exp_dir --models $MODELS
