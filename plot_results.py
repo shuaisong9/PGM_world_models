@@ -358,7 +358,8 @@ def fig_e5():
         for i, n in enumerate(ds):
             pts = sorted((c["iter"], c["train_loglik_per_seq"]) for c in curves if c["model"] == n)
             xs, ys = zip(*pts)
-            ax2.plot(np.array(xs) + 1, ys, color=ramp[min(i, len(ramp) - 1)], label=f"d = {re.sub(r'\\D', '', n)}")
+            d = re.sub(r"\D", "", n)
+            ax2.plot(np.array(xs) + 1, ys, color=ramp[min(i, len(ramp) - 1)], label=f"d = {d}")
         ax2.legend(title="state dim", title_fontsize=7.5)
         ax2.set_xlabel("EM iteration")
         ax2.set_title("EM training log-likelihood per sequence")
