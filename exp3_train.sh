@@ -3,7 +3,7 @@
 #SBATCH --error=log/job_%x_error.txt
 #SBATCH --output=log/job_%x_output.txt
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=16G
+#SBATCH --mem=8G
 #SBATCH --gres=gpu:1
 #SBATCH --partition=long
 
