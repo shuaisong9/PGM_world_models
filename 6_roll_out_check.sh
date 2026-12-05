@@ -3,9 +3,8 @@
 #SBATCH --error=log/job_6_rollout_check_error.txt
 #SBATCH --output=log/job_6_rollout_check_output.txt
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=8G
+#SBATCH --mem=2G
 #SBATCH --gres=gpu:1
-#SBATCH --time=00:30:00
 #SBATCH --partition=long
 
 # Open-loop check of the trained MDN-RNN: warm up on 10 real frames, imagine 30,
