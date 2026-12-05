@@ -24,8 +24,5 @@ export WANDB_JOB_TYPE=eval_memory
 export WANDB_NAME=eval_memory-${SLURM_JOB_ID:-local}
 export WANDB_RUN_GROUP=evaluation_memory
 
-if [[ -n "${MODELS:-}" ]]; then
-    python eval_memory.py --logdir exp_dir --models $MODELS
-else
-    python eval_memory.py --logdir exp_dir
-fi
+MODELS=${MODELS:-"original lstm_mdrnn ssm_mdrnn lstm_diffusion ssm_diffusion ensemble5_lstm_mdrnn ensemble5_lstm_diffusion ensemble5_ssm_diffusion"}
+python eval_memory.py --logdir exp_dir --models $MODELS
