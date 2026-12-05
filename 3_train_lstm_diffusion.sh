@@ -20,4 +20,4 @@ export WANDB_JOB_TYPE=lstm_diffusion
 export WANDB_NAME=lstm_diffusion-${SLURM_JOB_ID:-local}
 export WANDB_RUN_GROUP=memory
 
-python train_lstm_diffusion.py --logdir exp_dir
+python train_lstm_diffusion.py --logdir exp_dir --epochs 200

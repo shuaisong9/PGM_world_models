@@ -23,4 +23,4 @@ export WANDB_RUN_GROUP=memory
 # BASE: lstm_mdrnn (default) | ssm_mdrnn | lstm_diffusion | ssm_diffusion
 BASE=${BASE:-lstm_mdrnn}
 export WANDB_NAME=ensemble_${BASE}-${SLURM_JOB_ID:-local}
-python train_ensemble.py --logdir exp_dir --base "$BASE" --ensemble_size 5
+python train_ensemble.py --logdir exp_dir --base "$BASE" --ensemble_size 5 --epochs 200
