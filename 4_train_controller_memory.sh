@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=4_train_controller_memory
-#SBATCH --error=log/job_4_train_controller_memory_error.txt
-#SBATCH --output=log/job_4_train_controller_memory_output.txt
+#SBATCH --error=log/job_%x_error.txt
+#SBATCH --output=log/job_%x_output.txt
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=16G
 #SBATCH --gres=gpu:1
