@@ -5,9 +5,9 @@ ReduceLROnPlateau, EarlyStopping, best.tar checkpoints, wandb logging), with
 metrics that are comparable across all models, computed on test sequences
 with encoder-mean latents:
     test_metrics/energy_score   proper scoring rule, from samples (lower is better)
-    test_metrics/mse_mean       MSE of the predictive mean (from samples)
+    test_metrics/mse_mean       MSE of the predictive mean (exact for MDNs, unbiased otherwise)
     test_metrics/nll_per_dim    exact NLL per latent dim (MDN heads only)
-    test_metrics/epistemic_var  member disagreement (ensembles only)
+    test_metrics/epistemic_var  variance of member predictive means (ensembles only)
 Checkpoints go to <logdir>/memory/<run_name>/, never to <logdir>/mdrnn/.
 This file does not modify or import trainmdrnn.py.
 """
@@ -47,12 +47,20 @@ def common_parser(description):
     parser.add_argument('--eval_samples', type=int, default=8)
     parser.add_argument('--data_dir', type=str, default='datasets/carracing')
     parser.add_argument('--noreload', action='store_true')
+    # used by the experiments (defaults leave training unchanged)
+    parser.add_argument('--data_fraction', type=float, default=1.0,
+                        help="train on this fraction of the training rollout files (fixed random subset)")
+    parser.add_argument('--match_steps', action='store_true',
+                        help="with --data_fraction, scale epochs so the number of gradient steps matches full data")
+    parser.add_argument('--tag', type=str, default='',
+                        help="suffix added to the run/checkpoint name, e.g. _frac0.1")
     return parser
 
 
 def run(model_cls, model_name, model_kwargs, run_name, args):
     """Train model_cls(LSIZE, ASIZE, RSIZE, **model_kwargs) and save to <logdir>/memory/<run_name>/."""
     import wandb
+    run_name = run_name + args.tag
     wandb.init(config={**vars(args), **model_kwargs, "model": model_name, "run_name": run_name})
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -97,6 +105,23 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
     test_loader = DataLoader(
         RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, train=False, buffer_size=10),
         batch_size=BSIZE, num_workers=args.num_workers, drop_last=True)
+
+    epochs = args.epochs
+    if args.data_fraction < 1.0:
+        ds = train_loader.dataset
+        assert hasattr(ds, '_files'), "data/loaders.py has no _files list; cannot subsample"
+        files = list(ds._files)
+        n_sub = max(1, int(round(args.data_fraction * len(files))))
+        keep = sorted(np.random.RandomState(0).permutation(len(files))[:n_sub])
+        ds._files = [files[i] for i in keep]
+        ds._buffer_index, ds._cum_size = 0, None   # the loader may already have loaded a buffer
+        print(f"Data fraction {args.data_fraction}: {n_sub} of {len(files)} training rollout files")
+        if args.match_steps:
+            # one epoch = one buffer of min(buffer_size, n_files) files
+            buf = ds._buffer_size
+            epochs = int(np.ceil(args.epochs * min(buf, len(files)) / min(buf, n_sub)))
+            print(f"match_steps: {args.epochs} -> {epochs} epochs")
+        wandb.summary["n_train_files"] = n_sub
 
 
     def to_latent(obs, next_obs, sample=True):
@@ -171,14 +196,15 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
             obs, action, reward, terminal, next_obs = batch_to_device(data)
             z, z_next = to_latent(obs, next_obs, sample=False)
             y = z_next.reshape(-1, LSIZE)
-            if is_ens:
-                s, per = model.sample_seq(action, z, args.eval_samples, return_members=True)
-                m = {"epistemic_var": per.mean(1).var(0).mean().item()}
-            else:
-                s = model.sample_seq(action, z, args.eval_samples)
-                m = {}
+            s = model.sample_seq(action, z, args.eval_samples)
+            m = {}
+            if is_ens:   # corrected estimator, see exp_utils.epistemic_var
+                from exp_utils import epistemic_var
+                m["epistemic_var"] = epistemic_var(model, action, z, args.eval_samples)
             m["energy_score"] = energy_score(s, y).item()
-            m["mse_mean"] = (s.mean(0) - y).pow(2).mean().item()
+            from exp_utils import mse_of_mean, predictive_mean
+            mean = predictive_mean(model, action, z)
+            m["mse_mean"] = ((mean - y).pow(2).mean() if mean is not None else mse_of_mean(s, y)).item()
             lp = model.log_prob_seq(action, z, z_next)
             if lp is not None:
                 m["nll_per_dim"] = (-lp.mean() / LSIZE).item()
@@ -189,7 +215,7 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
 
 
     cur_best = None
-    for e in range(args.epochs):
+    for e in range(epochs):
         tr = data_pass(e, train=True)
         te = data_pass(e, train=False)
         tm = sample_metrics()

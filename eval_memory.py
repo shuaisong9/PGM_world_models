@@ -8,9 +8,10 @@ retraining. Any other name is a folder in exp_dir/memory/. Every model sees
 the same test batches (encoder-mean latents, computed once) and the same
 random seeds, and gets the same metrics as the training scripts' test_metrics:
     energy_score   proper scoring rule from samples, lower is better (all models)
-    mse_mean       MSE of the predictive mean from samples (all models)
+    mse_mean       MSE of the predictive mean (exact for MDN models, unbiased sample estimate otherwise)
     nll_per_dim    exact NLL per latent dim (MDN-based models)
-    epistemic_var  member disagreement (ensembles)
+    epistemic_var  variance of member predictive means (ensembles; exact for MDN members,
+                   bias-corrected for sample-based members)
 Results: printed table, eval_results/memory_metrics.csv, and one wandb run.
 """
 import argparse
@@ -31,6 +32,7 @@ from data.loaders import RolloutSequenceDataset
 from models.vae import VAE
 from models.load_memory import load_memory, load_original_mdrnn
 from models.ensemble_memory import EnsembleMemory
+from exp_utils import epistemic_var, mse_of_mean, predictive_mean
 
 parser = argparse.ArgumentParser("Memory model evaluation")
 parser.add_argument('--logdir', type=str, required=True)
@@ -73,7 +75,10 @@ vae.load_state_dict(vae_state['state_dict'])
 
 transform = transforms.Lambda(lambda x: np.transpose(x, (0, 3, 1, 2)) / 255)
 test_dataset = RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, train=False, buffer_size=10)
-test_loader = DataLoader(test_dataset, batch_size=BSIZE, num_workers=args.num_workers, drop_last=True)
+# shuffled with a fixed seed: the evaluated batches cover all rollouts in the buffer,
+# and are the same for every model and every run
+test_loader = DataLoader(test_dataset, batch_size=BSIZE, num_workers=args.num_workers, drop_last=True,
+                         shuffle=True, generator=torch.Generator().manual_seed(args.seed))
 
 
 @torch.no_grad()
@@ -108,13 +113,13 @@ with torch.no_grad():
         for name, model in models.items():
             torch.manual_seed(args.seed * 100003 + b)   # same randomness for every model
             m = {}
+            s = model.sample_seq(action, z, args.eval_samples, args.temperature)
             if isinstance(model, EnsembleMemory):
-                s, per = model.sample_seq(action, z, args.eval_samples, args.temperature, return_members=True)
-                m["epistemic_var"] = per.mean(1).var(0).mean().item()
-            else:
-                s = model.sample_seq(action, z, args.eval_samples, args.temperature)
+                # corrected estimator (exact MDN means; no sampling-noise bias)
+                m["epistemic_var"] = epistemic_var(model, action, z, args.eval_samples)
             m["energy_score"] = energy_score(s, y).item()
-            m["mse_mean"] = (s.mean(0) - y).pow(2).mean().item()
+            mean = predictive_mean(model, action, z) if args.temperature == 1.0 else None
+            m["mse_mean"] = ((mean - y).pow(2).mean() if mean is not None else mse_of_mean(s, y)).item()
             lp = model.log_prob_seq(action, z, z_next)
             if lp is not None:
                 m["nll_per_dim"] = (-lp.mean() / LSIZE).item()
