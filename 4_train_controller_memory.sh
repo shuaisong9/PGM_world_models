@@ -12,7 +12,12 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 mkdir -p log
 module load python/3.10
 module load cuda/12.4.1/cudnn
-source ~/scratch/envs/pgm-env/bin/activate
+
+# source ~/scratch/envs/pgm-env/bin/activate
+tar -xzf ~/scratch/envs/pgm-env.tar.gz -C "$SLURM_TMPDIR"
+export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
+export PATH="$VIRTUAL_ENV/bin:$PATH"
+python -c "import sys, torch, pygame; print('python env:', sys.prefix); print('pygame from:', pygame.__file__)"
 
 MEMORY=${MEMORY:-original}   # original = exp_dir/mdrnn; otherwise a folder in exp_dir/memory/
 
