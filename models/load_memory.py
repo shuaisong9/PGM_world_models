@@ -6,9 +6,10 @@ from models.ssm_mdrnn import SSMMDRNN
 from models.lstm_diffusion import LSTMDiffusion
 from models.ssm_diffusion import SSMDiffusion
 from models.ensemble_memory import EnsembleMemory
+from models.rssm import RSSM
 
 MEMORY_CLASSES = {"lstm_mdrnn": LSTMMDRNN, "ssm_mdrnn": SSMMDRNN, "lstm_diffusion": LSTMDiffusion,
-                  "ssm_diffusion": SSMDiffusion, "ensemble": EnsembleMemory}
+                  "ssm_diffusion": SSMDiffusion, "ensemble": EnsembleMemory, "rssm": RSSM}
 
 
 def load_memory(path, device="cpu"):
