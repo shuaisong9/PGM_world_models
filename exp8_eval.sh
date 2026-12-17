@@ -5,7 +5,6 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --gres=gpu:1
-#SBATCH --time=02:00:00
 #SBATCH --partition=long
 
 # Experiment 8 (Kalman VAE): evaluates every trained variant + VAE / MDN-RNN / copy-last baselines.
