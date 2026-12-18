@@ -43,3 +43,4 @@ if run evaluate; then
       --readout $ro --dims $dims --burst_len $b
   done; done; done
 fi
+run figures && $PY -m duckietown.figures --out "$OUT"
