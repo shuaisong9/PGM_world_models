@@ -74,6 +74,31 @@ class KVAEMemory(nn.Module):
         P = A @ P @ A.transpose(1, 2) + Q
         return (self._feat(m, P), m, P, C, hc)
 
+    # ---------------------------------------------------------------- evaluation (eval_memory.py, exp7_ood.py)
+    @torch.no_grad()
+    def _predictive(self, actions, latents, next_latents):
+        """Time-major inputs (S, B, .). Kalman one-step predictives for z_1..z_S."""
+        z = torch.cat([latents[:1], next_latents], 0).transpose(0, 1)       # (B, S+1, L)
+        f = self.dyn.filter(z, actions.transpose(0, 1))
+        return f["ll_t"][:, 1:], f["pred_mean"][:, 1:], f["pred_cov"][:, 1:]
+
+    @torch.no_grad()
+    def log_prob_seq(self, actions, latents, next_latents):
+        """Exact log p(z_{t+1} | z_{<=t}, a_{<=t}) per position, (S*B,), time-major order."""
+        ll, _, _ = self._predictive(actions, latents, next_latents)
+        return ll.transpose(0, 1).reshape(-1).float()
+
+    @torch.no_grad()
+    def sample_seq(self, actions, latents, n_samples=1, tau=1.0, next_latents=None):
+        """Samples of z_{t+1} for every position, (n, S*B, L). Uses only z_{<=t}: the filter's
+        prediction for step t+1 does not look at z_{t+1}."""
+        nl = next_latents if next_latents is not None else torch.cat([latents[1:], latents[-1:]], 0)
+        _, mean, cov = self._predictive(actions, latents, nl)
+        if tau != 1.0:
+            cov = tau * cov
+        x = torch.distributions.MultivariateNormal(mean, cov).sample((n_samples,))   # (n, B, S, L)
+        return x.transpose(1, 2).reshape(n_samples, -1, self.L).float()
+
     @torch.no_grad()
     def sample_next(self, state, tau=1.0):
         _, m, P, C, _ = state
