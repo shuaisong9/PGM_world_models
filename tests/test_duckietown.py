@@ -34,3 +34,19 @@ def test_split_disjoint_and_deterministic():
     assert sum(map(len, sets)) == 240 and not (sets[0] & sets[1] or sets[0] & sets[2] or sets[1] & sets[2])
     assert (len(sets[0]), len(sets[1]), len(sets[2])) == (192, 24, 24)
     assert make_split(names, strata, seed=1) != a
+
+
+def test_buffer_covers_split(tmp_path):
+    import json
+    from data.loaders import RolloutObservationDataset
+    names = []
+    (tmp_path / "r").mkdir()
+    for i in range(5):
+        n = f"r/{i}.npz"
+        np.savez(tmp_path / n, observations=np.zeros((3, 4, 4, 3), np.uint8), rewards=np.zeros(3))
+        names.append(n)
+    (tmp_path / "split.json").write_text(json.dumps({"train": names, "val": [], "test": []}))
+    ds = RolloutObservationDataset(str(tmp_path), lambda x: x, buffer_size=1000, split="train")
+    for _ in range(3):
+        ds.load_next_buffer()
+        assert len(ds) == 15

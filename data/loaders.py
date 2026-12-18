@@ -16,7 +16,7 @@ class _RolloutDataset(torch.utils.data.Dataset): # pylint: disable=too-few-publi
         self._buffer = None
         self._buffer_fnames = None
         self._buffer_index = 0
-        self._buffer_size = buffer_size
+        self._buffer_size = min(buffer_size, len(self._files))  # else the buffer index wraps onto a partial subset
 
     def load_next_buffer(self):
         """ Loads next buffer """
