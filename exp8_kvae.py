@@ -65,6 +65,9 @@ p.add_argument('--context', type=int, default=8)
 p.add_argument('--gap', type=int, nargs=2, default=[12, 20], help="hidden frames [start, end)")
 p.add_argument('--baselines', nargs='*', default=['original', 'lstm_mdrnn'])
 p.add_argument('--num_workers', type=int, default=4)
+p.add_argument('--tag', default='', help="suffix for the checkpoint folder, e.g. _long (eval reads the same tag)")
+p.add_argument('--resume_from', default='', help="continue from <logdir>/kvae/<folder>/checkpoint.tar, e.g. joint_k8")
+p.add_argument('--val_batches', type=int, default=20, help="fixed validation batches, the same every epoch")
 p.add_argument('--seed', type=int, default=0)
 p.add_argument('--out', default='eval_results')
 p.add_argument('--no_wandb', action='store_true')
@@ -130,17 +133,38 @@ def elbo_terms(vae, dyn, x, u, sample=True):
 # ---------------------------------------------------------------------------
 def train():
     joint, K = VARIANTS[args.variant]
-    out_dir = join(KDIR, args.variant); os.makedirs(out_dir, exist_ok=True)
-    run = init_wandb(args, f"exp8_kvae_{args.variant}", job_type="train")
+    out_dir = join(KDIR, args.variant + args.tag); os.makedirs(out_dir, exist_ok=True)
+    run = init_wandb(args, f"exp8_kvae_{args.variant}{args.tag}", job_type="train")
     vae = load_base_vae()
     dyn = KalmanDynamics(LSIZE, ASIZE, args.state_dim, K).to(device)
+    start, warmup = 0, args.warmup_epochs
+    if args.resume_from:
+        ck = torch.load(join(KDIR, args.resume_from, "checkpoint.tar"), map_location=device, weights_only=False)
+        assert ck["K"] == K and ck["joint"] == joint, "resume_from must be the same variant"
+        dyn.load_state_dict(ck["dyn"])
+        if joint:
+            vae.load_state_dict(ck["vae"])
+        start, warmup = ck["epoch"] + 1, 0          # VAE already adapted: no warm-up again
+        print(f"resuming {args.resume_from} from epoch {ck['epoch']} (val elbo/frame {ck['elbo']:.2f}); "
+              f"fresh optimiser{'' if 'opt_dyn' in ck else ' (old checkpoint has no optimiser state)'}")
     opt_dyn = torch.optim.Adam(dyn.parameters(), lr=args.lr_dyn)
     opt_vae = torch.optim.Adam(vae.parameters(), lr=args.lr_vae) if joint else None
+    if args.resume_from and "opt_dyn" in ck:
+        opt_dyn.load_state_dict(ck["opt_dyn"])
+        if joint and ck.get("opt_vae"):
+            opt_vae.load_state_dict(ck["opt_vae"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt_dyn, args.epochs)
     tr, te = loader(True, 30), loader(False, 10)
+    te.dataset.load_next_buffer()
+    val_set = []                                  # cached once: every epoch is scored on the same sequences
+    for j, data in enumerate(te):
+        if j >= args.val_batches:
+            break
+        x, u = frames_actions(data)
+        val_set.append((x.half().cpu(), u.cpu()))
     best = -float("inf")
-    for e in range(args.epochs):
-        train_vae = joint and e >= args.warmup_epochs
+    for e in range(start, start + args.epochs):
+        train_vae = joint and e - start >= warmup
         vae.train(train_vae); dyn.train()
         tr.dataset.load_next_buffer()
         tot, n = 0.0, 0
@@ -171,13 +195,10 @@ def train():
         sched.step()
         # validation: full ELBO per frame on fixed test sequences
         vae.eval(); dyn.eval()
-        te.dataset.load_next_buffer()
         val, m = 0.0, 0
         with torch.no_grad():
-            for j, data in enumerate(te):
-                if j >= 20:
-                    break
-                x, u = frames_actions(data)
+            for j, (xh, uc) in enumerate(val_set):
+                x, u = xh.to(device).float(), uc.to(device)
                 torch.manual_seed(j)
                 r, h, pr = elbo_terms(vae, dyn, x, u)
                 val += ((r + h + pr) / x.size(1)).mean().item(); m += 1
@@ -187,7 +208,8 @@ def train():
         if run:
             run.log({"epoch": e, "train/loss": tot / max(n, 1), "test/elbo_per_frame": val}, step=e)
         state = {"epoch": e, "elbo": val, "dyn": dyn.state_dict(), "K": K, "state_dim": args.state_dim,
-                 "joint": joint, "vae": vae.state_dict() if joint else None}
+                 "joint": joint, "vae": vae.state_dict() if joint else None,
+                 "opt_dyn": opt_dyn.state_dict(), "opt_vae": opt_vae.state_dict() if joint else None}
         torch.save(state, join(out_dir, "checkpoint.tar"))
         if val > best:
             best = val
@@ -222,7 +244,8 @@ def evaluate():
     out = join(args.out, "exp8_kvae"); os.makedirs(out, exist_ok=True)
     base_vae = load_base_vae().eval()
     models = {}
-    for v in VARIANTS:
+    for v0 in VARIANTS:
+        v = v0 + args.tag if exists(join(KDIR, v0 + args.tag, "best.tar")) else v0   # tagged run if any
         path = join(KDIR, v, "best.tar")
         if not exists(path):
             print(f"[skip] {v}: no {path}"); continue

@@ -5,6 +5,7 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --gres=gpu:1
+#SBATCH --time=02:00:00
 #SBATCH --partition=long
 
 # Experiment 8 (Kalman VAE): evaluates every trained variant + VAE / MDN-RNN / copy-last baselines.
@@ -24,4 +25,4 @@ export WANDB_PROJECT=pgm-world-models
 export WANDB_RUN_GROUP=exp8_kvae
 export WANDB_JOB_TYPE=eval
 export WANDB_NAME=exp8_kvae_eval-${SLURM_JOB_ID}
-python exp8_kvae.py --logdir exp_dir --eval
+python exp8_kvae.py --logdir exp_dir --eval --tag _long   # uses the _long runs where they exist, else the 30-epoch ones
