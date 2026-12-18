@@ -26,23 +26,26 @@ from utils.misc_memory import MemoryRolloutGenerator   # also applies the font c
 p = argparse.ArgumentParser()
 p.add_argument("--logdir", default="exp_dir")
 p.add_argument("--memory", required=True)
+p.add_argument("--ctrl_name", default=None,
+               help="controller folder ctrl_<ctrl_name> (default: the memory name), e.g. original_dream")
 p.add_argument("--episodes", type=int, default=100)
 p.add_argument("--seed0", type=int, default=100000,
                help="track seeds seed0 .. seed0+episodes-1 (never used in training)")
 p.add_argument("--time-limit", type=int, default=1000)
 p.add_argument("--out", default="eval_results")
 args = p.parse_args()
+CTRL = args.ctrl_name or args.memory
 os.makedirs(args.out, exist_ok=True)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Snapshot the controller first: training may still be overwriting best.tar.
-src = os.path.join(args.logdir, f"ctrl_{args.memory}", "best.tar")
+src = os.path.join(args.logdir, f"ctrl_{CTRL}", "best.tar")
 snap_dir = tempfile.mkdtemp(dir=os.environ.get("SLURM_TMPDIR"))
-os.makedirs(os.path.join(snap_dir, f"ctrl_{args.memory}"))
+os.makedirs(os.path.join(snap_dir, f"ctrl_{CTRL}"))
 for _ in range(5):
     try:
-        shutil.copy(src, os.path.join(snap_dir, f"ctrl_{args.memory}", "best.tar"))
-        ctrl_state = torch.load(os.path.join(snap_dir, f"ctrl_{args.memory}", "best.tar"),
+        shutil.copy(src, os.path.join(snap_dir, f"ctrl_{CTRL}", "best.tar"))
+        ctrl_state = torch.load(os.path.join(snap_dir, f"ctrl_{CTRL}", "best.tar"),
                                 map_location="cpu", weights_only=False)
         break
     except Exception as e:          # file caught mid-write
@@ -67,10 +70,10 @@ with torch.no_grad():
                 break
             i += 1
         returns.append(total)
-        print(f"[{args.memory}] episode {k + 1}/{args.episodes}: {total:.1f}", flush=True)
+        print(f"[{CTRL}] episode {k + 1}/{args.episodes}: {total:.1f}", flush=True)
 
 r = np.array(returns)
-row = dict(memory=args.memory, episodes=len(r), mean=round(r.mean(), 1),
+row = dict(memory=CTRL, episodes=len(r), mean=round(r.mean(), 1),
            std=round(r.std(ddof=1), 1), sem=round(r.std(ddof=1) / np.sqrt(len(r)), 1),
            ci95_low=round(r.mean() - 1.96 * r.std(ddof=1) / np.sqrt(len(r)), 1),
            ci95_high=round(r.mean() + 1.96 * r.std(ddof=1) / np.sqrt(len(r)), 1),
@@ -85,7 +88,7 @@ with open(summary, "a", newline="") as f:
     if new:
         w.writeheader()
     w.writerow(row)
-with open(os.path.join(args.out, f"controller_test_{args.memory}.csv"), "w", newline="") as f:
+with open(os.path.join(args.out, f"controller_test_{CTRL}.csv"), "w", newline="") as f:
     w = csv.writer(f); w.writerow(["seed", "return"])
     w.writerows([(args.seed0 + k, v) for k, v in enumerate(returns)])
 print(row)
