@@ -20,6 +20,7 @@ run vae && $PY trainvae.py --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --
 run encode && $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DATA"
 run encode && $PY -m duckietown.belief recon --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT"
 run killtest && $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$OUT"
+if run probe; then for s in $SEEDS; do $PY -m duckietown.probe --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT" --seed "$s"; done; fi
 if run memory; then
   for s in $SEEDS; do
     $PY train_lstm_mdrnn.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
@@ -36,4 +37,6 @@ fi
 if run evaluate; then
   $PY -m duckietown.belief evaluate --logdir "$LOGDIR" --out "$OUT/iid" --burst_len 1
   $PY -m duckietown.belief evaluate --logdir "$LOGDIR" --out "$OUT/burst10" --burst_len 10
+  $PY -m duckietown.belief evaluate --logdir "$LOGDIR" --out "$OUT/mlp_readout/iid" --burst_len 1 --readout mlp
+  $PY -m duckietown.belief evaluate --logdir "$LOGDIR" --out "$OUT/mlp_readout/burst10" --burst_len 10 --readout mlp
 fi

@@ -116,13 +116,34 @@ class Readout:
         return np.stack([m.predict(Xs) for m in self.models], -1).reshape(*shape, len(self.models))
 
 
+class MLPReadout:
+    """Secondary readout: MLP (duckietown/probe.py settings) on standardised inputs, epoch chosen on val."""
+    def __init__(self, X_tr: np.ndarray, Y_tr: np.ndarray, X_va: np.ndarray, Y_va: np.ndarray, seed: int = 0):
+        from duckietown.probe import MLP, fit
+        self.device = torch.device("cuda")
+        self.scaler = StandardScaler().fit(X_tr)
+        X = {k: torch.from_numpy(self.scaler.transform(v)).float().to(self.device)
+             for k, v in (("train", X_tr), ("val", X_va))}
+        seed_everything(seed)
+        self.model, _ = fit(MLP(X_tr.shape[1]).to(self.device), X, {"train": Y_tr, "val": Y_va}, self.device, seed)
+        self.alphas = [np.nan, np.nan]
+
+    def __call__(self, X: np.ndarray) -> np.ndarray:
+        shape = X.shape[:-1]
+        Xs = torch.from_numpy(self.scaler.transform(X.reshape(-1, X.shape[-1]))).float().to(self.device)
+        return self.model.predict(Xs).reshape(*shape, 2)
+
+
+READOUTS = {"ridge": Readout, "mlp": MLPReadout}
+
+
 def flat(x: np.ndarray) -> np.ndarray:
     return x.reshape(-1, x.shape[-1])
 
 
-def z_readout(logdir: str) -> Readout:
+def z_readout(logdir: str, kind: str = "ridge") -> Readout:
     tr, va = load_split(logdir, "train"), load_split(logdir, "val")
-    return Readout(flat(tr["mu"]), flat(targets(tr)), flat(va["mu"]), flat(targets(va)))
+    return READOUTS[kind](flat(tr["mu"]), flat(targets(tr)), flat(va["mu"]), flat(targets(va)))
 
 
 def boot_idx(n: int, seed: int = 0) -> np.ndarray:
@@ -258,12 +279,12 @@ def belief_kf(p: dict, Z: np.ndarray, A: np.ndarray, mask: np.ndarray) -> tuple[
     return mf.numpy(), cover.numpy()
 
 
-def s_readout(p: dict, tr: dict, va: dict) -> Readout:
+def s_readout(p: dict, tr: dict, va: dict, kind: str = "ridge") -> Readout:
     """Ridge from the filtered LGSSM state (train, no drops) to (d, phi); alpha on val."""
     def filt(D):
         return kalman_filter_masked(p, tens(D["mu"]), tens(D["actions"][:, 1:]),
                                     torch.ones(D["mu"].shape[:2], dtype=torch.bool))[0].numpy()
-    return Readout(flat(filt(tr)), flat(targets(tr)), flat(filt(va)), flat(targets(va)))
+    return READOUTS[kind](flat(filt(tr)), flat(targets(tr)), flat(filt(va)), flat(targets(va)))
 
 
 def evaluate(args) -> None:
@@ -273,14 +294,14 @@ def evaluate(args) -> None:
     tr, va, te = (load_split(args.logdir, s) for s in SPLITS)
     Z, A, Y = te["mu"], te["actions"], targets(te)
     N = Z.shape[0]
-    zro = z_readout(args.logdir)
+    zro = z_readout(args.logdir, args.readout)
     mems = {s: load_memory(join(args.logdir, "memory", f"lstm_mdrnn_s{s}", "best.tar"), device)[0]
             for s in args.model_seeds}
     kfs = {}
     for s in args.model_seeds:
         ck = torch.load(join(args.logdir, "lgssm", f"seed{s}", "lgssm.pt"), weights_only=False)
         p = ck["fits"][ck["best_dim"]]["params"]
-        kfs[s] = (p, s_readout(p, tr, va), ck["best_dim"])
+        kfs[s] = (p, s_readout(p, tr, va, args.readout), ck["best_dim"])
 
     rows, per_ep = [], []
 
@@ -404,6 +425,7 @@ def main() -> None:
     ap.add_argument("--model_seeds", type=int, nargs="*", default=[0, 1, 2])
     ap.add_argument("--mask_seeds", type=int, nargs="*", default=[0, 1, 2])
     ap.add_argument("--drop_rates", type=float, nargs="*", default=[0.0, 0.25, 0.5])
+    ap.add_argument("--readout", choices=list(READOUTS), default="ridge", help="ridge = primary (spec); mlp = secondary")
     ap.add_argument("--burst_len", type=int, default=1, help="mean outage length in frames; 1 = i.i.d. drops")
     args = ap.parse_args()
     {"encode": encode, "recon": recon, "killtest": killtest, "lgssm": lgssm, "evaluate": evaluate}[args.cmd](args)
