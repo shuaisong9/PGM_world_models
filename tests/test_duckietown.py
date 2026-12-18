@@ -50,3 +50,12 @@ def test_buffer_covers_split(tmp_path):
     for _ in range(3):
         ds.load_next_buffer()
         assert len(ds) == 15
+
+
+def test_drop_mask_rates():
+    from duckietown.belief import drop_mask
+    for B in (1, 10):
+        m = drop_mask((200, 2000), 0.25, 0, B)
+        assert m[:, 0].all() and abs((1 - m.mean()) - 0.25) < 0.02
+        runs = np.diff(np.flatnonzero(np.diff(np.r_[1, m[0].astype(int), 1]) != 0))[::2]
+        assert abs(runs.mean() - B) < 0.3 * B + 0.2
