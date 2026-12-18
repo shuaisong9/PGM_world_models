@@ -21,6 +21,8 @@ run encode && $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DA
 run encode && $PY -m duckietown.belief recon --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT"
 run killtest && $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$OUT"
 if run probe; then for s in $SEEDS; do $PY -m duckietown.probe --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT" --seed "$s"; done; fi
+if run probe_tiles; then for f in A B; do for s in $SEEDS; do
+  $PY -m duckietown.probe --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT" --seed "$s" --tile_fold $f; done; done; fi
 if run memory; then
   for s in $SEEDS; do
     $PY train_lstm_mdrnn.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
