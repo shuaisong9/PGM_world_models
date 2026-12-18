@@ -7,9 +7,10 @@ from models.lstm_diffusion import LSTMDiffusion
 from models.ssm_diffusion import SSMDiffusion
 from models.ensemble_memory import EnsembleMemory
 from models.rssm import RSSM
+from models.kvae_memory import KVAEMemory
 
 MEMORY_CLASSES = {"lstm_mdrnn": LSTMMDRNN, "ssm_mdrnn": SSMMDRNN, "lstm_diffusion": LSTMDiffusion,
-                  "ssm_diffusion": SSMDiffusion, "ensemble": EnsembleMemory, "rssm": RSSM}
+                  "ssm_diffusion": SSMDiffusion, "ensemble": EnsembleMemory, "rssm": RSSM, "kvae_memory": KVAEMemory}
 
 
 def load_memory(path, device="cpu"):
