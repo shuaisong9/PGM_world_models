@@ -5,15 +5,16 @@ import torch
 from torchvision import transforms
 import numpy as np
 from models import MDRNNCell, VAE, Controller
-import gymnasium as gym
-import gymnasium.envs.box2d
-
-# A bit dirty: manually change size of car racing env
-gym.envs.box2d.car_racing.STATE_W, gym.envs.box2d.car_racing.STATE_H = 64, 64
+try:  # CarRacing is only needed by the controller/rollout code, not by V/M training
+    import gymnasium as gym
+    import gymnasium.envs.box2d
+    gym.envs.box2d.car_racing.STATE_W, gym.envs.box2d.car_racing.STATE_H = 64, 64
+except ImportError:
+    gym = None
 
 # Hardcoded for now
 ASIZE, LSIZE, RSIZE, RED_SIZE, SIZE =\
-    3, 32, 256, 64, 64
+    2, 32, 256, 64, 64  # Duckietown: 2 wheel commands, 64x64 frames
 
 # Same
 transform = transforms.Compose([

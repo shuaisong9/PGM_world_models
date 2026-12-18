@@ -1,25 +1,16 @@
 """ Some data loading utilities """
 from bisect import bisect
-from os import listdir
-from os.path import join, isdir
+from data.split import split_files
 from tqdm import tqdm
 import torch
 import torch.utils.data
 import numpy as np
 
 class _RolloutDataset(torch.utils.data.Dataset): # pylint: disable=too-few-public-methods
-    def __init__(self, root, transform, buffer_size=200, train=True): # pylint: disable=too-many-arguments
+    def __init__(self, root, transform, buffer_size=200, train=True, split=None): # pylint: disable=too-many-arguments
+        """split in {'train', 'val', 'test'}; if None, train=True -> 'train', train=False -> 'val'."""
         self._transform = transform
-
-        self._files = [
-            join(root, sd, ssd)
-            for sd in listdir(root) if isdir(join(root, sd))
-            for ssd in listdir(join(root, sd))]
-
-        if train:
-            self._files = self._files[:-600]
-        else:
-            self._files = self._files[-600:]
+        self._files = split_files(root, split or ("train" if train else "val"))
 
         self._cum_size = None
         self._buffer = None
@@ -98,8 +89,8 @@ class RolloutSequenceDataset(_RolloutDataset): # pylint: disable=too-few-public-
     :args transform: transformation of the observations
     :args train: if True, train data, else test
     """
-    def __init__(self, root, seq_len, transform, buffer_size=200, train=True): # pylint: disable=too-many-arguments
-        super().__init__(root, transform, buffer_size, train)
+    def __init__(self, root, seq_len, transform, buffer_size=200, train=True, split=None): # pylint: disable=too-many-arguments
+        super().__init__(root, transform, buffer_size, train, split)
         self._seq_len = seq_len
 
     def _get_data(self, data, seq_index):

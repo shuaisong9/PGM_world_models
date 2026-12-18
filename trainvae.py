@@ -31,24 +31,30 @@ parser.add_argument('--noreload', action='store_true',
                     help='Best model is not reloaded if specified')
 parser.add_argument('--nosamples', action='store_true',
                     help='Does not save samples during training if specified')
+parser.add_argument('--data_dir', type=str, default='datasets/carracing')
+parser.add_argument('--seed', type=int, default=123)
+parser.add_argument('--buffer_size', type=int, default=1000,
+                    help='files per buffer; >= #train files makes one epoch one full pass')
+parser.add_argument('--num_workers', type=int, default=8)
 
 
 args = parser.parse_args()
 
+from utils.runlog import log_run, seed_everything
 import wandb
 wandb.init(config=vars(args))
 cuda = torch.cuda.is_available()
 
-torch.manual_seed(123)
-# Fix numeric divergence due to bug in Cudnn
-torch.backends.cudnn.benchmark = True
+seed_everything(args.seed)
+torch.backends.cudnn.benchmark = False   # deterministic conv algorithm choice
+torch.backends.cudnn.deterministic = True
 
 device = torch.device("cuda" if cuda else "cpu")
 
 transform_train = transforms.Compose([
     transforms.ToPILImage(),
     transforms.Resize((RED_SIZE, RED_SIZE)),
-    transforms.RandomHorizontalFlip(),
+    # no RandomHorizontalFlip: mirroring a lane image flips the sign of the lane offset
     transforms.ToTensor(),
 ])
 
@@ -58,13 +64,15 @@ transform_test = transforms.Compose([
     transforms.ToTensor(),
 ])
 
-DATA = os.path.join(os.environ.get("SLURM_TMPDIR", "."), "datasets/carracing")
-dataset_train = RolloutObservationDataset(DATA, transform_train, train=True)
-dataset_test = RolloutObservationDataset(DATA,transform_test, train=False)
+DATA = os.path.join(os.environ.get("SLURM_TMPDIR", "."), args.data_dir)
+# "test" below is the validation split: model selection never sees the test split
+dataset_train = RolloutObservationDataset(DATA, transform_train, args.buffer_size, split="train")
+dataset_test = RolloutObservationDataset(DATA, transform_test, args.buffer_size, split="val")
+gen = torch.Generator().manual_seed(args.seed)
 train_loader = torch.utils.data.DataLoader(
-    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=8)
+    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, generator=gen)
 test_loader = torch.utils.data.DataLoader(
-    dataset_test, batch_size=args.batch_size, shuffle=True, num_workers=8)
+    dataset_test, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
 
 
 model = VAE(3, LSIZE).to(device)
@@ -75,7 +83,7 @@ earlystopping = EarlyStopping('min', patience=30)
 # Reconstruction + KL divergence losses summed over all elements and batch
 def loss_function(recon_x, x, mu, logsigma):
     """ VAE loss function """
-    BCE = F.mse_loss(recon_x, x, size_average=False)
+    BCE = F.mse_loss(recon_x, x, reduction='sum')
 
     # see Appendix B from VAE paper:
     # Kingma and Welling. Auto-Encoding Variational Bayes. ICLR, 2014
@@ -119,9 +127,8 @@ def test():
 
 # check vae dir exists, if not, create it
 vae_dir = join(args.logdir, 'vae')
-if not exists(vae_dir):
-    mkdir(vae_dir)
-    mkdir(join(vae_dir, 'samples'))
+os.makedirs(join(vae_dir, 'samples'), exist_ok=True)
+log_run(vae_dir, vars(args), args.seed)
 
 reload_file = join(vae_dir, 'best.tar')
 if not args.noreload and exists(reload_file):
