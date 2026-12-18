@@ -207,6 +207,14 @@ class RSSM(nn.Module):
         mu, sd = self._emit(h, s)
         return mu + sd * math.sqrt(tau) * torch.randn_like(sd)
 
+    @torch.no_grad()
+    def mean_next(self, state):
+        """Point prediction of the next latent: emission mean at the prior mean of s (no sampling)."""
+        h = state[1]
+        mp, _ = _gauss(self.prior(h))
+        mu, _ = self._emit(h, mp)
+        return mu
+
     def reward_done(self, state):
         rd = self.aux(state[0])
         return rd[:, 0], rd[:, 1]

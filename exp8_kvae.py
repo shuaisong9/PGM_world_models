@@ -63,7 +63,7 @@ p.add_argument('--lr_vae', type=float, default=1e-4)
 p.add_argument('--eval_batches', type=int, default=100)
 p.add_argument('--context', type=int, default=8)
 p.add_argument('--gap', type=int, nargs=2, default=[12, 20], help="hidden frames [start, end)")
-p.add_argument('--baselines', nargs='*', default=['original', 'lstm_mdrnn'])
+p.add_argument('--baselines', nargs='*', default=['original', 'lstm_mdrnn', 'rssm'])
 p.add_argument('--num_workers', type=int, default=4)
 p.add_argument('--tag', default='', help="suffix for the checkpoint folder, e.g. _long (eval reads the same tag)")
 p.add_argument('--resume_from', default='', help="continue from <logdir>/kvae/<folder>/checkpoint.tar, e.g. joint_k8")
@@ -239,6 +239,20 @@ def mdn_open_loop(model, u, z, n_obs, T):
 
 
 @torch.no_grad()
+def step_preds(model, u, z, n_obs, T):
+    """Point predictions from a step-by-step memory (e.g. RSSM): real latents for frames < n_obs,
+    then its own predictions fed back. Returns predicted latents for frames 1..T-1, (B, T-1, L)."""
+    st = model.initial_state(z.size(0), device)
+    preds, prev = [], z[:, 0]
+    for t in range(T - 1):
+        st = model.step(u[:, t], prev, st)
+        nxt = model.mean_next(st)
+        preds.append(nxt)
+        prev = z[:, t + 1] if t + 1 < n_obs else nxt
+    return torch.stack(preds, 1)
+
+
+@torch.no_grad()
 def evaluate():
     run = init_wandb(args, "exp8_kvae_eval")
     out = join(args.out, "exp8_kvae"); os.makedirs(out, exist_ok=True)
@@ -307,11 +321,18 @@ def evaluate():
         # ---- MDN-RNN baselines (encoder means of the base VAE)
         for name, model in mdns.items():
             uu, zz = u.transpose(0, 1), mu0[:, :-1].transpose(0, 1)
-            pm = predictive_mean(model, uu, zz).view(T - 1, Bsz, LSIZE).transpose(0, 1)
-            acc(name, "pred1_mse", pix(dec(base_vae, pm), x[:, 1:]).mean())
             lp = model.log_prob_seq(uu, zz, mu0[:, 1:].transpose(0, 1))
             if lp is not None:
                 acc(name, "nll_per_dim", (-lp.mean() / LSIZE))
+            if hasattr(model, "mean_next"):          # step-based memory (RSSM): no closed-form mean
+                acc(name, "pred1_mse", pix(dec(base_vae, step_preds(model, u, mu0, T, T)), x[:, 1:]).mean())
+                ol = step_preds(model, u, mu0, k, T)[:, k - 1:]
+                curves[name] += pix(dec(base_vae, ol), x[:, k:]).mean(0).cpu().numpy()
+                imp = step_preds(model, u, mu0, g0, T)[:, g0 - 1:g1 - 1]
+                acc(name, "impute_mse_filter", pix(dec(base_vae, imp), x[:, g0:g1]).mean())
+                continue
+            pm = predictive_mean(model, uu, zz).view(T - 1, Bsz, LSIZE).transpose(0, 1)
+            acc(name, "pred1_mse", pix(dec(base_vae, pm), x[:, 1:]).mean())
             ol = mdn_open_loop(model, u, mu0, k, T)
             curves[name] += pix(dec(base_vae, ol), x[:, k:]).mean(0).cpu().numpy()
             imp = mdn_open_loop(model, u, mu0, g0, g1)
