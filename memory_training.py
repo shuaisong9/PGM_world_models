@@ -54,13 +54,20 @@ def common_parser(description):
                         help="with --data_fraction, scale epochs so the number of gradient steps matches full data")
     parser.add_argument('--tag', type=str, default='',
                         help="suffix added to the run/checkpoint name, e.g. _frac0.1")
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--steps', type=int, default=0,
+                        help="total gradient steps (overrides --epochs); same budget for every memory model")
+    parser.add_argument('--buffer_size', type=int, default=1000,
+                        help="files per buffer; >= #train files makes one epoch one full pass")
     return parser
 
 
 def run(model_cls, model_name, model_kwargs, run_name, args):
     """Train model_cls(LSIZE, ASIZE, RSIZE, **model_kwargs) and save to <logdir>/memory/<run_name>/."""
     import wandb
+    from utils.runlog import log_run, seed_everything
     run_name = run_name + args.tag
+    seed_everything(args.seed)
     wandb.init(config={**vars(args), **model_kwargs, "model": model_name, "run_name": run_name})
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -88,6 +95,7 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
 
     mem_dir = join(args.logdir, 'memory', run_name)
     makedirs(mem_dir, exist_ok=True)
+    log_run(mem_dir, {**vars(args), **model_kwargs, "model": model_name, "run_name": run_name}, args.seed)
     mem_file = join(mem_dir, 'best.tar')
     if exists(mem_file) and not args.noreload:
         ck = torch.load(mem_file, map_location=device)
@@ -99,11 +107,13 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
 
     # ---- data ------------------------------------------------------------------
     transform = transforms.Lambda(lambda x: np.transpose(x, (0, 3, 1, 2)) / 255)
+    # "test" in this file is the validation split (selection and LR schedule never see test)
     train_loader = DataLoader(
-        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=30),
-        batch_size=BSIZE, num_workers=args.num_workers, shuffle=True, drop_last=True)
+        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split="train"),
+        batch_size=BSIZE, num_workers=args.num_workers, shuffle=True, drop_last=True,
+        generator=torch.Generator().manual_seed(args.seed))
     test_loader = DataLoader(
-        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, train=False, buffer_size=10),
+        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split="val"),
         batch_size=BSIZE, num_workers=args.num_workers, drop_last=True)
 
     epochs = args.epochs
@@ -123,6 +133,11 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
             print(f"match_steps: {args.epochs} -> {epochs} epochs")
         wandb.summary["n_train_files"] = n_sub
 
+    if args.steps > 0:
+        steps_per_epoch = len(train_loader)
+        epochs = int(np.ceil(args.steps / steps_per_epoch))
+        print(f"steps={args.steps}: {steps_per_epoch} steps per pass over the train split -> {epochs} epochs")
+    step_count = [0]
 
     def to_latent(obs, next_obs, sample=True):
         """(B, S, 3, SIZE, SIZE) x2 -> (S, B, LSIZE) x2, time-major.
@@ -152,6 +167,8 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
         n = 0
         pbar = tqdm(total=len(loader.dataset), desc="Epoch {} {}".format(epoch, "train" if train else "test"))
         for data in loader:
+            if train and args.steps > 0 and step_count[0] >= args.steps:
+                break
             obs, action, reward, terminal, next_obs = batch_to_device(data)
             z, z_next = to_latent(obs, next_obs)
             with torch.set_grad_enabled(train):
@@ -162,6 +179,7 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
                 if args.clip > 0:
                     torch.nn.utils.clip_grad_norm_(model.parameters(), args.clip)
                 optimizer.step()
+                step_count[0] += 1
             n += 1
             for k, v in losses.items():
                 cum[k] = cum.get(k, 0.0) + float(v.detach())
@@ -243,6 +261,7 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
             "metrics": tm,
             "model": model_name,
             "model_kwargs": {"latents": LSIZE, "actions": ASIZE, "hiddens": RSIZE, **model_kwargs},
+            "seed": args.seed, "steps": step_count[0],
             "epoch": e}, is_best, join(mem_dir, 'checkpoint.tar'), mem_file)
 
         if earlystopping.stop:
