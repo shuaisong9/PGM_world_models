@@ -141,9 +141,26 @@ def flat(x: np.ndarray) -> np.ndarray:
     return x.reshape(-1, x.shape[-1])
 
 
-def z_readout(logdir: str, kind: str = "ridge") -> Readout:
+def active_dims(logdir: str, mode: str = "all") -> np.ndarray:
+    """'all', or 'active': active units of the VAE, Var_x(E_q[z_u]) >= 0.01 on train frames (Burda et al., 2016)."""
+    mu = flat(load_split(logdir, "train")["mu"])
+    return np.arange(mu.shape[1]) if mode == "all" else np.flatnonzero(mu.var(0) >= 0.01)
+
+
+class DimReadout:
+    """Readout on a fixed subset of latent dims."""
+    def __init__(self, inner, dims: np.ndarray):
+        self.inner, self.dims, self.alphas = inner, dims, inner.alphas
+
+    def __call__(self, X: np.ndarray) -> np.ndarray:
+        return self.inner(X[..., self.dims])
+
+
+def z_readout(logdir: str, kind: str = "ridge", dims_mode: str = "all") -> DimReadout:
     tr, va = load_split(logdir, "train"), load_split(logdir, "val")
-    return READOUTS[kind](flat(tr["mu"]), flat(targets(tr)), flat(va["mu"]), flat(targets(va)))
+    dims = active_dims(logdir, dims_mode)
+    return DimReadout(READOUTS[kind](flat(tr["mu"][..., dims]), flat(targets(tr)),
+                                     flat(va["mu"][..., dims]), flat(targets(va))), dims)
 
 
 def boot_idx(n: int, seed: int = 0) -> np.ndarray:
@@ -156,9 +173,10 @@ def ci(samples: np.ndarray) -> tuple[float, float]:
 
 
 def killtest(args) -> None:
-    out = join(args.out, "killtest")
+    out = join(args.out, "killtest" if args.dims == "all" else f"killtest_{args.dims}")
     log_run(out, vars(args), 0)
-    ro = z_readout(args.logdir)
+    ro = z_readout(args.logdir, "ridge", args.dims)
+    print("latent dims used:", ro.dims.tolist())
     te = load_split(args.logdir, "test")
     Y, P = targets(te), ro(te["mu"])                             # (N, T, 2)
     idx = boot_idx(Y.shape[0])
@@ -249,10 +267,13 @@ def norm_cdf(x: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
-def belief_m(model, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, device) -> tuple[np.ndarray, np.ndarray]:
-    """Returns the belief z_hat (N,T,L) and per-(n,t,dim) 90% coverage of z_{t+1} (N,T-1,L)."""
+def belief_m(model, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, device, Zs: np.ndarray):
+    """Belief z_hat (N,T,L) and per-(n,t,dim) 90% coverage of z_{t+1} (N,T-1,L), against the encoder
+    mean Z and against a sample Zs ~ q(z|x) (the quantity M was trained to predict)."""
     N, T, _ = Z.shape
     Zt, At = torch.from_numpy(Z).float().to(device), torch.from_numpy(A).float().to(device)
+    Zst = torch.from_numpy(Zs).float().to(device)
+    cover_s = []
     Mt = torch.from_numpy(mask).to(device)
     state = model.initial_state(N, device)
     zhat, cover, pred = [], [], None
@@ -265,18 +286,21 @@ def belief_m(model, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, device) -> t
         mus, sig, logpi = model.head.params(state[0])          # (N,G,L), (N,G,L), (N,G)
         pi = logpi.exp().unsqueeze(-1)
         pred = (pi * mus).sum(1)                                 # exact mixture mean
-        F = (pi * norm_cdf((Zt[:, t + 1, None] - mus) / sig)).sum(1)   # mixture CDF at the truth
-        cover.append((F >= 0.05) & (F <= 0.95))
-    return torch.stack(zhat, 1).cpu().numpy(), torch.stack(cover, 1).cpu().numpy()
+        for target, acc in ((Zt, cover), (Zst, cover_s)):
+            F = (pi * norm_cdf((target[:, t + 1, None] - mus) / sig)).sum(1)   # mixture CDF at the truth
+            acc.append((F >= 0.05) & (F <= 0.95))
+    return (torch.stack(zhat, 1).cpu().numpy(), torch.stack(cover, 1).cpu().numpy(),
+            torch.stack(cover_s, 1).cpu().numpy())
 
 
-def belief_kf(p: dict, Z: np.ndarray, A: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Filtered state means (N,T,d) and 90% coverage of z_{t+1} (N,T-1,L) from the masked filter."""
+def belief_kf(p: dict, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, Zs: np.ndarray):
+    """Filtered state means (N,T,d) and 90% coverage of z_{t+1} (N,T-1,L) against Z and Zs (see belief_m)."""
     mf, _, mp, Pp = kalman_filter_masked(p, tens(Z), tens(A[:, 1:]), torch.from_numpy(mask))
     mean = mp[:, 1:] @ p["C"].T + p["c"]
     var = torch.einsum("ld,ntde,le->ntl", p["C"], Pp[:, 1:], p["C"]) + p["R"]
-    cover = ((tens(Z[:, 1:]) - mean).abs() <= Z90 * var.sqrt())
-    return mf.numpy(), cover.numpy()
+    half = Z90 * var.sqrt()
+    return (mf.numpy(), ((tens(Z[:, 1:]) - mean).abs() <= half).numpy(),
+            ((tens(Zs[:, 1:]) - mean).abs() <= half).numpy())
 
 
 def s_readout(p: dict, tr: dict, va: dict, kind: str = "ridge") -> Readout:
@@ -294,7 +318,10 @@ def evaluate(args) -> None:
     tr, va, te = (load_split(args.logdir, s) for s in SPLITS)
     Z, A, Y = te["mu"], te["actions"], targets(te)
     N = Z.shape[0]
-    zro = z_readout(args.logdir, args.readout)
+    zro = z_readout(args.logdir, args.readout, args.dims)
+    dims = zro.dims
+    print("latent dims for readout and mean-target coverage:", dims.tolist())
+    Zs = Z + np.exp(te["logsigma"]) * np.random.RandomState(0).randn(*Z.shape)
     mems = {s: load_memory(join(args.logdir, "memory", f"lstm_mdrnn_s{s}", "best.tar"), device)[0]
             for s in args.model_seeds}
     kfs = {}
@@ -305,7 +332,8 @@ def evaluate(args) -> None:
 
     rows, per_ep = [], []
 
-    def record(belief, rate, mseed, kseed, pred, mask, cover):
+    def record(belief, rate, mseed, kseed, pred, mask, covers):
+        cover, cover_s = (None, None) if covers is None else (covers[0][..., dims], covers[1])
         err2 = (pred - Y) ** 2                                   # (N, T, 2)
         drop = ~mask
         row = {"belief": belief, "p": rate, "model_seed": mseed, "mask_seed": kseed}
@@ -313,23 +341,26 @@ def evaluate(args) -> None:
             row[f"rmse_{name}"] = float(np.sqrt(err2[..., j].mean()))
             row[f"rmse_{name}_dropped"] = float(np.sqrt(err2[..., j][drop].mean())) if drop.any() else np.nan
         row["coverage90"] = float(cover.mean()) if cover is not None else np.nan
+        row["coverage90_sampled"] = float(cover_s.mean()) if cover is not None else np.nan
         rows.append(row)
         for n in range(N):
             per_ep.append({**{k: row[k] for k in ("belief", "p", "model_seed", "mask_seed")}, "episode": n,
                            "mse_d": float(err2[n, :, 0].mean()), "mse_phi": float(err2[n, :, 1].mean()),
                            "cov_sum": float(cover[n].sum()) if cover is not None else np.nan,
-                           "cov_n": int(cover[n].size) if cover is not None else 0})
+                           "cov_n": int(cover[n].size) if cover is not None else 0,
+                           "covs_sum": float(cover_s[n].sum()) if cover is not None else np.nan,
+                           "covs_n": int(cover_s[n].size) if cover is not None else 0})
 
     for rate in args.drop_rates:
         for kseed in args.mask_seeds:
             mask = drop_mask(Z.shape[:2], rate, 1000 + kseed, args.burst_len)
             record("V_hold", rate, -1, kseed, zro(belief_hold(Z, mask)), mask, None)
             for s, model in mems.items():
-                zhat, cov = belief_m(model, Z, A, mask, device)
-                record("V+M", rate, s, kseed, zro(zhat), mask, cov)
+                zhat, cm, cs = belief_m(model, Z, A, mask, device, Zs)
+                record("V+M", rate, s, kseed, zro(zhat), mask, (cm, cs))
             for s, (p, sro, _) in kfs.items():
-                sf, cov = belief_kf(p, Z, A, mask)
-                record("LGSSM_KF", rate, s, kseed, sro(sf), mask, cov)
+                sf, cm, cs = belief_kf(p, Z, A, mask, Zs)
+                record("LGSSM_KF", rate, s, kseed, sro(sf), mask, (cm, cs))
             print(f"p={rate} burst_len={args.burst_len} mask_seed={kseed}: dropped {1 - mask.mean():.3f}")
 
     write_csv(rows, join(out, "belief_runs.csv"))
@@ -349,7 +380,8 @@ def summarize(per_ep: list[dict], rows: list[dict], N: int) -> tuple[list[dict],
     import pandas as pd
     df = pd.DataFrame(per_ep)
     ep = df.groupby(["belief", "p", "episode"]).agg(mse_d=("mse_d", "mean"), mse_phi=("mse_phi", "mean"),
-                                                   cov_sum=("cov_sum", "sum"), cov_n=("cov_n", "sum")).reset_index()
+                                                   cov_sum=("cov_sum", "sum"), cov_n=("cov_n", "sum"),
+                                                   covs_sum=("covs_sum", "sum"), covs_n=("covs_n", "sum")).reset_index()
     runs = pd.DataFrame(rows)
     idx = boot_idx(N)
     summary, diffs = [], []
@@ -367,6 +399,9 @@ def summarize(per_ep: list[dict], rows: list[dict], N: int) -> tuple[list[dict],
             cs, cn = g.cov_sum.to_numpy(), g.cov_n.to_numpy()
             row["coverage90"] = float(cs.sum() / cn.sum())
             row["coverage90_lo"], row["coverage90_hi"] = ci(cs[idx].sum(1) / cn[idx].sum(1))
+            cs, cn = g.covs_sum.to_numpy(), g.covs_n.to_numpy()
+            row["coverage90_sampled"] = float(cs.sum() / cn.sum())
+            row["coverage90_sampled_lo"], row["coverage90_sampled_hi"] = ci(cs[idx].sum(1) / cn[idx].sum(1))
         summary.append(row)
     for rate in sorted(ep.p.unique()):
         for b1, b2 in (("V+M", "V_hold"), ("LGSSM_KF", "V_hold"), ("V+M", "LGSSM_KF")):
@@ -426,6 +461,8 @@ def main() -> None:
     ap.add_argument("--mask_seeds", type=int, nargs="*", default=[0, 1, 2])
     ap.add_argument("--drop_rates", type=float, nargs="*", default=[0.0, 0.25, 0.5])
     ap.add_argument("--readout", choices=list(READOUTS), default="ridge", help="ridge = primary (spec); mlp = secondary")
+    ap.add_argument("--dims", choices=["all", "active"], default="all",
+                    help="latent dims for the z readout and mean-target coverage; active = VAE active units")
     ap.add_argument("--burst_len", type=int, default=1, help="mean outage length in frames; 1 = i.i.d. drops")
     args = ap.parse_args()
     {"encode": encode, "recon": recon, "killtest": killtest, "lgssm": lgssm, "evaluate": evaluate}[args.cmd](args)
