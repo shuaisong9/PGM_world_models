@@ -18,6 +18,7 @@ run() { [[ $stage == all || $stage == "$1" ]]; }
 run convert && $PY -m duckietown.convert --src "$SRC" --dst "$DATA" --split_seed 0
 run vae && $PY trainvae.py --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --noreload --seed 123 > "$LOGS/pgm-vae.out" 2>&1
 run encode && $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DATA"
+run encode && $PY -m duckietown.belief recon --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT"
 run killtest && $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$OUT"
 if run memory; then
   for s in $SEEDS; do

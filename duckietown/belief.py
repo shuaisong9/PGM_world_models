@@ -64,6 +64,29 @@ def encode(args) -> None:
         print(split, len(files), "episodes", np.stack(out["mu"]).shape)
 
 
+@torch.no_grad()
+def recon(args) -> None:
+    """Grid of val frames (top) and decoder(encoder mean) reconstructions (bottom), plus val MSE per pixel."""
+    from torchvision.utils import save_image
+    device = torch.device("cuda")
+    state = torch.load(join(args.logdir, "vae", "best.tar"), map_location=device)
+    vae = VAE(3, LSIZE).to(device).eval()
+    vae.load_state_dict(state["state_dict"])
+    rng = np.random.RandomState(args.seed)
+    xs, mse = [], []
+    for f in split_files(args.data_dir, "val"):
+        with np.load(f) as z:
+            x = torch.from_numpy(z["observations"]).to(device).permute(0, 3, 1, 2).contiguous().float() / 255
+        r = vae.decoder(vae.encoder(x)[0])
+        mse.append(((r - x) ** 2).mean().item())
+        xs.append(x[rng.randint(len(x))])
+    x = torch.stack(xs[:12])
+    grid = torch.cat([x, vae.decoder(vae.encoder(x)[0])])
+    makedirs(args.out, exist_ok=True)
+    save_image(grid, join(args.out, "vae_recon_val.png"), nrow=12)
+    print(f"VAE epoch {state['epoch']}, val loss {state['precision']:.3f}, val per-pixel MSE {np.mean(mse):.5f}")
+
+
 def load_split(logdir: str, split: str) -> dict:
     with np.load(latents_path(logdir, split)) as z:
         return {k: z[k] for k in z.files}
@@ -371,7 +394,7 @@ def write_csv(rows: list[dict], path: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["encode", "killtest", "lgssm", "evaluate"])
+    ap.add_argument("cmd", choices=["encode", "recon", "killtest", "lgssm", "evaluate"])
     ap.add_argument("--logdir", required=True)
     ap.add_argument("--data_dir", default="")
     ap.add_argument("--out", default="")
@@ -383,7 +406,7 @@ def main() -> None:
     ap.add_argument("--drop_rates", type=float, nargs="*", default=[0.0, 0.25, 0.5])
     ap.add_argument("--burst_len", type=int, default=1, help="mean outage length in frames; 1 = i.i.d. drops")
     args = ap.parse_args()
-    {"encode": encode, "killtest": killtest, "lgssm": lgssm, "evaluate": evaluate}[args.cmd](args)
+    {"encode": encode, "recon": recon, "killtest": killtest, "lgssm": lgssm, "evaluate": evaluate}[args.cmd](args)
 
 
 if __name__ == "__main__":
