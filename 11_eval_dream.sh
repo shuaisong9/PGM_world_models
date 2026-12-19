@@ -29,4 +29,5 @@ TAUS=(1.0         1.15     1.0      1.0)
 i=$SLURM_ARRAY_TASK_ID
 LOGDIR=${LOGDIRS[$i]}; MEMORY=${MEMORIES[$i]}; TAU=${TAUS[$i]}
 NAME=${MEMORY}_dream; [ "$TAU" != "1.0" ] && NAME=${NAME}_tau${TAU}
+NAME=${NAME}${SUFFIX:-}          # e.g. SUFFIX=_nocap: a separate controller folder, old results kept
 xvfb-run -a python eval_controllers.py --logdir "$LOGDIR" --memory "$MEMORY" --ctrl_name "$NAME" --episodes 100

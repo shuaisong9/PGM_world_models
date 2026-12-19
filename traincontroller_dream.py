@@ -32,7 +32,7 @@ p.add_argument("--memory", default="original")
 p.add_argument("--tau", type=float, default=1.0, help="dream temperature (Ha & Schmidhuber used 1.15)")
 p.add_argument("--pop_size", type=int, default=4)
 p.add_argument("--n_samples", type=int, default=4, help="dream episodes per candidate")
-p.add_argument("--max_generations", type=int, default=600)
+p.add_argument("--max_generations", type=int, default=600, help="0 = no limit: until CMA-ES stops or --target_return")
 p.add_argument("--target_return", type=float, default=950)
 p.add_argument("--eval_every", type=int, default=3, help="as log_step in traincontroller.py")
 p.add_argument("--eval_episodes", type=int, default=100)
@@ -87,7 +87,7 @@ def dream_returns(solutions, n, starts=None):
 
 
 generation = 0
-while not es.stop() and generation < args.max_generations:
+while not es.stop() and (args.max_generations == 0 or generation < args.max_generations):
     solutions = es.ask()
     R = dream_returns(solutions, args.n_samples)                 # (pop, n_samples) imagined returns
     fitness = -R.mean(1)
