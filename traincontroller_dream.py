@@ -49,12 +49,19 @@ ctrl_dir = join(args.logdir, f"ctrl_{name}")
 os.makedirs(ctrl_dir, exist_ok=True)
 
 # ---------------------------------------------------------------- model and dream
-vae = load_vae(args.logdir, device)
-M = load_any_memory(args.logdir, args.memory, device)
-head = RewardHead().to(device).eval()
-rh = torch.load(join(args.logdir, "dream", args.memory, "reward_head.tar"), map_location=device, weights_only=False)
-head.load_state_dict(rh["state_dict"])
-print(f"reward head: epoch {rh['epoch']}, tile AUC {rh['tile_auc']:.3f}, reward R^2 {rh['reward_r2']:.3f}")
+if args.memory.startswith("pixel_"):
+    # pixel RSSM (Experiment 9): its own encoder, and its own reward head trained with the model;
+    # the dream runs in its state space (Dreamer-style imagination: s ~ prior, no decoding)
+    from models.pixel_rssm_memory import load_pixel_rssm
+    M, vae, head, _ = load_pixel_rssm(args.logdir, args.memory, device)
+    print("reward head: the pixel RSSM's own (see tile_auc in eval_results/exp9_rssm/metrics.csv)")
+else:
+    vae = load_vae(args.logdir, device)
+    M = load_any_memory(args.logdir, args.memory, device)
+    head = RewardHead().to(device).eval()
+    rh = torch.load(join(args.logdir, "dream", args.memory, "reward_head.tar"), map_location=device, weights_only=False)
+    head.load_state_dict(rh["state_dict"])
+    print(f"reward head: epoch {rh['epoch']}, tile AUC {rh['tile_auc']:.3f}, reward R^2 {rh['reward_r2']:.3f}")
 for q in list(M.parameters()) + list(head.parameters()):
     q.requires_grad_(False)
 env = DreamEnv(M, head, vae, args.data_dir, device, tau=args.tau, seed=args.seed)
