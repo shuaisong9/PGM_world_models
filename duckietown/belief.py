@@ -6,10 +6,14 @@ Subcommands (each writes run.json with git SHA, config, seed):
     lgssm     EM-fit LGSSMs (state dims, on sampled train latents), pick the dim on val log-lik
     evaluate  belief RMSE under drops + 90% coverage of the 1-step z prediction
 
+Latents are cached as <logdir>/latents/<prefix><split>.npz: prefix '' for the base VAE on the main data,
+'fresh/' for the fresh test episodes, 'kvae_joint_k8_s<seed>/' for the VAE fine-tuned inside a joint KVAE.
+
 Indexing (repo convention, see duckietown/convert.py): frame t is the result of actions[t];
 M and the LGSSM predict z_{t+1} from (z_t, actions[t+1]).
 """
 import argparse
+import itertools
 import json
 from os import makedirs
 from os.path import join, dirname
@@ -21,13 +25,15 @@ from sklearn.metrics import r2_score
 from sklearn.preprocessing import StandardScaler
 
 from data.split import split_files, SPLITS
+from models.kvae import KalmanDynamics
 from models.lgssm import DT, init_lgssm, em_step, kalman_filter, kalman_filter_masked
 from models.load_memory import load_memory
 from models.vae import VAE
-from utils.misc import LSIZE
+from utils.misc import ASIZE, LSIZE
 from utils.runlog import log_run, seed_everything
 
 TARGETS = ("d", "phi")
+BELIEFS = ("V_hold", "V+M", "LGSSM_KF", "RSSM", "KVAE_frozen", "KVAE_joint")
 ALPHAS = np.logspace(-4, 4, 17)
 N_BOOT = 2000
 Z90 = 1.6448536269514722
@@ -37,20 +43,27 @@ Z90 = 1.6448536269514722
 # data
 # ---------------------------------------------------------------------------
 def latents_path(logdir: str, split: str) -> str:
+    """split may carry a prefix, e.g. 'fresh/test' or 'kvae_joint_k8_s0/train'."""
     return join(logdir, "latents", f"{split}.npz")
 
 
 @torch.no_grad()
 def encode(args) -> None:
+    """Encode every non-empty split of --data_dir with the base VAE, or with the VAE of a joint KVAE
+    checkpoint (--vae_ckpt), into latents/<prefix><split>.npz."""
     device = torch.device("cuda")
-    state = torch.load(join(args.logdir, "vae", "best.tar"), map_location=device)
+    state = torch.load(args.vae_ckpt or join(args.logdir, "vae", "best.tar"), map_location=device,
+                       weights_only=False)
     vae = VAE(3, LSIZE).to(device).eval()
-    vae.load_state_dict(state["state_dict"])
-    makedirs(join(args.logdir, "latents"), exist_ok=True)
-    log_run(join(args.logdir, "latents"), {**vars(args), "vae_epoch": state["epoch"]}, 0)
+    vae.load_state_dict(state["state_dict"] if "state_dict" in state else state["vae"])
+    out_dir = dirname(latents_path(args.logdir, args.prefix + "train"))
+    makedirs(out_dir, exist_ok=True)
+    log_run(out_dir, {**vars(args), "vae_epoch": state["epoch"]}, 0)
     for split in SPLITS:
         out = {k: [] for k in ("mu", "logsigma", "actions", "d", "phi", "sigma")}
         files = split_files(args.data_dir, split)
+        if not files:
+            continue
         for f in files:
             with np.load(f) as z:
                 x = torch.from_numpy(z["observations"]).to(device).permute(0, 3, 1, 2).contiguous().float() / 255
@@ -59,7 +72,7 @@ def encode(args) -> None:
                 out["logsigma"].append(ls.cpu().numpy())
                 for k in ("actions", "d", "phi", "sigma"):
                     out[k].append(z[k])
-        np.savez(latents_path(args.logdir, split), files=np.array(files),
+        np.savez(latents_path(args.logdir, args.prefix + split), files=np.array(files),
                  **{k: np.stack(v) for k, v in out.items()})
         print(split, len(files), "episodes", np.stack(out["mu"]).shape)
 
@@ -141,9 +154,9 @@ def flat(x: np.ndarray) -> np.ndarray:
     return x.reshape(-1, x.shape[-1])
 
 
-def active_dims(logdir: str, mode: str = "all") -> np.ndarray:
+def active_dims(logdir: str, mode: str = "all", prefix: str = "") -> np.ndarray:
     """'all', or 'active': active units of the VAE, Var_x(E_q[z_u]) >= 0.01 on train frames (Burda et al., 2016)."""
-    mu = flat(load_split(logdir, "train")["mu"])
+    mu = flat(load_split(logdir, prefix + "train")["mu"])
     return np.arange(mu.shape[1]) if mode == "all" else np.flatnonzero(mu.var(0) >= 0.01)
 
 
@@ -156,9 +169,9 @@ class DimReadout:
         return self.inner(X[..., self.dims])
 
 
-def z_readout(logdir: str, kind: str = "ridge", dims_mode: str = "all") -> DimReadout:
-    tr, va = load_split(logdir, "train"), load_split(logdir, "val")
-    dims = active_dims(logdir, dims_mode)
+def z_readout(logdir: str, kind: str = "ridge", dims_mode: str = "all", prefix: str = "") -> DimReadout:
+    tr, va = load_split(logdir, prefix + "train"), load_split(logdir, prefix + "val")
+    dims = active_dims(logdir, dims_mode, prefix)
     return DimReadout(READOUTS[kind](flat(tr["mu"][..., dims]), flat(targets(tr)),
                                      flat(va["mu"][..., dims]), flat(targets(va))), dims)
 
@@ -173,11 +186,12 @@ def ci(samples: np.ndarray) -> tuple[float, float]:
 
 
 def killtest(args) -> None:
-    out = join(args.out, "killtest" if args.dims == "all" else f"killtest_{args.dims}")
+    out = join(args.out, "killtest" if args.dims == "all" else f"killtest_{args.dims}", args.prefix)
     log_run(out, vars(args), 0)
-    ro = z_readout(args.logdir, "ridge", args.dims)
-    print("latent dims used:", ro.dims.tolist())
-    te = load_split(args.logdir, "test")
+    ro = z_readout(args.logdir, "ridge", args.dims, args.prefix)
+    print("latent dims used:", ro.dims.tolist(), "of", LSIZE, "| active units:",
+          len(active_dims(args.logdir, "active", args.prefix)))
+    te = load_split(args.logdir, args.prefix + args.test_split)
     Y, P = targets(te), ro(te["mu"])                             # (N, T, 2)
     idx = boot_idx(Y.shape[0])
     rows = []
@@ -303,37 +317,117 @@ def belief_kf(p: dict, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, Zs: np.nd
             ((tens(Zs[:, 1:]) - mean).abs() <= half).numpy())
 
 
-def s_readout(p: dict, tr: dict, va: dict, kind: str = "ridge") -> Readout:
-    """Ridge from the filtered LGSSM state (train, no drops) to (d, phi); alpha on val."""
-    def filt(D):
-        return kalman_filter_masked(p, tens(D["mu"]), tens(D["actions"][:, 1:]),
-                                    torch.ones(D["mu"].shape[:2], dtype=torch.bool))[0].numpy()
-    return READOUTS[kind](flat(filt(tr)), flat(targets(tr)), flat(filt(va)), flat(targets(va)))
+@torch.no_grad()
+def belief_rssm(model, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, device, Zs: np.ndarray, n_samples: int = 64):
+    """RSSM features [h_t, s_t] (N,T,H+S): s_t is the posterior mean given z_t on observed frames and the
+    prior mean on dropped ones. 90% coverage of z_{t+1} under the prior predictive, a mixture over
+    n_samples draws of s_{t+1} (targets as in belief_m)."""
+    from models.rssm import _gauss
+    N, T, _ = Z.shape
+    Zt, At, Zst = (torch.from_numpy(x).float().to(device) for x in (Z, A, Zs))
+    Mt = torch.from_numpy(mask).to(device)
+    h = Zt.new_zeros(N, model.H)
+    feats, cover, cover_s = [], [], []
+    for t in range(T):
+        mp, _ = _gauss(model.prior(h))
+        mq, _ = _gauss(model.post(torch.cat([h, Zt[:, t]], -1)))
+        s = torch.where(Mt[:, t, None], mq, mp)
+        feats.append(torch.cat([h, s], -1))
+        if t == T - 1:
+            break
+        h = model.gru(model.inp(torch.cat([s, At[:, t + 1]], -1)), h)
+        mp, sp = _gauss(model.prior(h))
+        draws = mp + sp * torch.randn(n_samples, *mp.shape, device=device)
+        mu, sd = model._emit(h.expand(n_samples, -1, -1), draws)
+        for target, acc in ((Zt, cover), (Zst, cover_s)):
+            F = norm_cdf((target[:, t + 1] - mu) / sd).mean(0)
+            acc.append((F >= 0.05) & (F <= 0.95))
+    return (torch.stack(feats, 1).cpu().numpy(), torch.stack(cover, 1).cpu().numpy(),
+            torch.stack(cover_s, 1).cpu().numpy())
+
+
+@torch.no_grad()
+def belief_kvae(dyn, Z: np.ndarray, A: np.ndarray, mask: np.ndarray, device, Zs: np.ndarray):
+    """KVAE filtered state means (N,T,d), predict-only on dropped frames, and 90% coverage of z_{t+1}
+    under the one-step predictive N(C_t m_{t|t-1}, S_t) (targets as in belief_m)."""
+    Zt, Zst = (torch.from_numpy(x).float().to(device) for x in (Z, Zs))
+    f = dyn.filter(Zt, torch.from_numpy(A[:, 1:]).float().to(device), torch.from_numpy(mask).to(device))
+    mean = f["pred_mean"][:, 1:]
+    half = Z90 * torch.diagonal(f["pred_cov"][:, 1:], dim1=-2, dim2=-1).sqrt()
+    cover, cover_s = (((tgt[:, 1:].double() - mean).abs() <= half).cpu().numpy() for tgt in (Zt, Zst))
+    return torch.stack(f["m_f"], 1).float().cpu().numpy(), cover, cover_s
+
+
+def with_sample(D: dict) -> dict:
+    """D plus 'zs', one fixed draw z ~ q(z|x) per frame (the quantity the memory models are trained on)."""
+    return {**D, "zs": D["mu"] + np.exp(D["logsigma"]) * np.random.RandomState(0).randn(*D["mu"].shape)}
+
+
+def state_readout(fn, tr: dict, va: dict, kind: str = "ridge"):
+    """Readout from a belief state (filtered on train with no drops) to (d, phi); selection on val."""
+    def full(D):
+        return fn(D, np.ones(D["mu"].shape[:2], bool))[0]
+    return READOUTS[kind](flat(full(tr)), flat(targets(tr)), flat(full(va)), flat(targets(va)))
+
+
+def state_beliefs(args, device) -> list[tuple]:
+    """(name, model seed, fn(D, mask) -> (states, cover, cover_s), readout, test data, coverage dims) for
+    every state-space belief requested in --beliefs."""
+    base = {s: with_sample(load_split(args.logdir, s)) for s in ("train", "val")}
+    base_te = with_sample(load_split(args.logdir, args.test_split))
+    base_dims = active_dims(args.logdir, args.dims)
+    out = []
+
+    def add(name, seed, fn, D, te, dims):
+        out.append((name, seed, fn, state_readout(fn, D["train"], D["val"], args.readout), te, dims))
+
+    for s in args.model_seeds:
+        if "LGSSM_KF" in args.beliefs:
+            ck = torch.load(join(args.logdir, "lgssm", f"seed{s}", "lgssm.pt"), weights_only=False)
+            p = ck["fits"][ck["best_dim"]]["params"]
+            add("LGSSM_KF", s, lambda D, m, p=p: belief_kf(p, D["mu"], D["actions"], m, D["zs"]), base, base_te,
+                base_dims)
+        if "RSSM" in args.beliefs:
+            model = load_memory(join(args.logdir, "memory", f"rssm_s{s}", "best.tar"), device)[0]
+            add("RSSM", s, lambda D, m, model=model: belief_rssm(model, D["mu"], D["actions"], m, device, D["zs"]),
+                base, base_te, base_dims)
+        for variant, name in (("frozen_k8", "KVAE_frozen"), ("joint_k8", "KVAE_joint")):
+            if name not in args.beliefs:
+                continue
+            ck = torch.load(join(args.logdir, "kvae", f"{variant}_s{s}", "best.tar"), map_location=device,
+                            weights_only=False)
+            dyn = KalmanDynamics(LSIZE, ASIZE, ck["state_dim"], ck["K"]).to(device).eval()
+            dyn.load_state_dict(ck["dyn"])
+            fn = lambda D, m, dyn=dyn: belief_kvae(dyn, D["mu"], D["actions"], m, device, D["zs"])
+            if ck["joint"]:
+                pre = f"kvae_{variant}_s{s}/"
+                D = {k: with_sample(load_split(args.logdir, pre + k)) for k in ("train", "val")}
+                add(name, s, fn, D, with_sample(load_split(args.logdir, pre + args.test_split)),
+                    active_dims(args.logdir, args.dims, pre))
+            else:
+                add(name, s, fn, base, base_te, base_dims)
+    return out
 
 
 def evaluate(args) -> None:
     out = args.out
     log_run(join(out, "belief"), vars(args), 0)
     device = torch.device("cuda")
-    tr, va, te = (load_split(args.logdir, s) for s in SPLITS)
+    te = load_split(args.logdir, args.test_split)
     Z, A, Y = te["mu"], te["actions"], targets(te)
     N = Z.shape[0]
     zro = z_readout(args.logdir, args.readout, args.dims)
     dims = zro.dims
     print("latent dims for readout and mean-target coverage:", dims.tolist())
-    Zs = Z + np.exp(te["logsigma"]) * np.random.RandomState(0).randn(*Z.shape)
+    Zs = with_sample(te)["zs"]
     mems = {s: load_memory(join(args.logdir, "memory", f"lstm_mdrnn_s{s}", "best.tar"), device)[0]
-            for s in args.model_seeds}
-    kfs = {}
-    for s in args.model_seeds:
-        ck = torch.load(join(args.logdir, "lgssm", f"seed{s}", "lgssm.pt"), weights_only=False)
-        p = ck["fits"][ck["best_dim"]]["params"]
-        kfs[s] = (p, s_readout(p, tr, va, args.readout), ck["best_dim"])
+            for s in args.model_seeds} if "V+M" in args.beliefs else {}
+    states = state_beliefs(args, device)
 
     rows, per_ep = [], []
 
-    def record(belief, rate, mseed, kseed, pred, mask, covers):
-        cover, cover_s = (None, None) if covers is None else (covers[0][..., dims], covers[1])
+    def record(belief, rate, mseed, kseed, pred, mask, covers, cov_dims=dims):
+        cover, cover_s = (None, None) if covers is None else (covers[0][..., cov_dims], covers[1])
         err2 = (pred - Y) ** 2                                   # (N, T, 2)
         drop = ~mask
         row = {"belief": belief, "p": rate, "model_seed": mseed, "mask_seed": kseed}
@@ -354,13 +448,14 @@ def evaluate(args) -> None:
     for rate in args.drop_rates:
         for kseed in args.mask_seeds:
             mask = drop_mask(Z.shape[:2], rate, 1000 + kseed, args.burst_len)
-            record("V_hold", rate, -1, kseed, zro(belief_hold(Z, mask)), mask, None)
+            if "V_hold" in args.beliefs:
+                record("V_hold", rate, -1, kseed, zro(belief_hold(Z, mask)), mask, None)
             for s, model in mems.items():
                 zhat, cm, cs = belief_m(model, Z, A, mask, device, Zs)
                 record("V+M", rate, s, kseed, zro(zhat), mask, (cm, cs))
-            for s, (p, sro, _) in kfs.items():
-                sf, cm, cs = belief_kf(p, Z, A, mask, Zs)
-                record("LGSSM_KF", rate, s, kseed, sro(sf), mask, (cm, cs))
+            for name, s, fn, ro, D, cov_dims in states:
+                sf, cm, cs = fn(D, mask)
+                record(name, rate, s, kseed, ro(sf), mask, (cm, cs), cov_dims)
             print(f"p={rate} burst_len={args.burst_len} mask_seed={kseed}: dropped {1 - mask.mean():.3f}")
 
     write_csv(rows, join(out, "belief_runs.csv"))
@@ -368,9 +463,10 @@ def evaluate(args) -> None:
     summary, diffs = summarize(per_ep, rows, N)
     write_csv(summary, join(out, "belief_summary.csv"))
     write_csv(diffs, join(out, "belief_paired_diffs.csv"))
-    write_csv([{"model_seed": s, "lgssm_state_dim": kfs[s][2], "alpha_d": kfs[s][1].alphas[0],
-                "alpha_phi": kfs[s][1].alphas[1]} for s in kfs] +
-              [{"model_seed": "z_readout", "alpha_d": zro.alphas[0], "alpha_phi": zro.alphas[1]}],
+    write_csv([{"belief": name, "model_seed": s, "alpha_d": ro.alphas[0], "alpha_phi": ro.alphas[1],
+                "coverage_dims": len(cd)} for name, s, _, ro, _, cd in states] +
+              [{"belief": "z_readout", "alpha_d": zro.alphas[0], "alpha_phi": zro.alphas[1],
+                "coverage_dims": len(dims)}],
               join(out, "belief_config.csv"))
     plot(summary, join(out, "rmse_vs_drop.png"))
 
@@ -403,8 +499,9 @@ def summarize(per_ep: list[dict], rows: list[dict], N: int) -> tuple[list[dict],
             row["coverage90_sampled"] = float(cs.sum() / cn.sum())
             row["coverage90_sampled_lo"], row["coverage90_sampled_hi"] = ci(cs[idx].sum(1) / cn[idx].sum(1))
         summary.append(row)
+    present = [b for b in BELIEFS if b in set(ep.belief)]
     for rate in sorted(ep.p.unique()):
-        for b1, b2 in (("V+M", "V_hold"), ("LGSSM_KF", "V_hold"), ("V+M", "LGSSM_KF")):
+        for b2, b1 in itertools.combinations(present, 2):
             g1 = ep[(ep.belief == b1) & (ep.p == rate)].sort_values("episode")
             g2 = ep[(ep.belief == b2) & (ep.p == rate)].sort_values("episode")
             row = {"comparison": f"{b1} - {b2}", "p": rate}
@@ -421,7 +518,8 @@ def plot(summary: list[dict], path: str) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.6))
-    styles = {"V_hold": ("#888888", "o"), "V+M": ("#1f77b4", "s"), "LGSSM_KF": ("#d62728", "^")}
+    styles = {"V_hold": ("#888888", "o"), "V+M": ("#1f77b4", "s"), "LGSSM_KF": ("#d62728", "^"),
+              "RSSM": ("#2ca02c", "D"), "KVAE_frozen": ("#9467bd", "v"), "KVAE_joint": ("#ff7f0e", "P")}
     for ax, name, unit, scale in zip(axes, TARGETS, ("mm", "deg"), (1000.0, 180 / np.pi)):
         for b, (c, mk) in styles.items():
             rs = sorted((r for r in summary if r["belief"] == b), key=lambda r: r["p"])
@@ -464,6 +562,10 @@ def main() -> None:
     ap.add_argument("--dims", choices=["all", "active"], default="all",
                     help="latent dims for the z readout and mean-target coverage; active = VAE active units")
     ap.add_argument("--burst_len", type=int, default=1, help="mean outage length in frames; 1 = i.i.d. drops")
+    ap.add_argument("--beliefs", nargs="*", default=list(BELIEFS), choices=BELIEFS)
+    ap.add_argument("--test_split", default="test", help="'test', or 'fresh/test' for the fresh episodes")
+    ap.add_argument("--prefix", default="", help="encode/killtest: latents prefix, e.g. kvae_joint_k8_s0/")
+    ap.add_argument("--vae_ckpt", default="", help="encode: VAE checkpoint (default <logdir>/vae/best.tar)")
     args = ap.parse_args()
     {"encode": encode, "recon": recon, "killtest": killtest, "lgssm": lgssm, "evaluate": evaluate}[args.cmd](args)
 
