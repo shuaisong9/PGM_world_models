@@ -3,8 +3,10 @@
 The split is written once by the conversion script to <root>/split.json and read by every
 loader, so all models see exactly the same episodes.
 """
+import argparse
+import glob
 import json
-from os.path import join
+from os.path import join, relpath
 
 import numpy as np
 
@@ -33,3 +35,21 @@ def split_files(root: str, split: str) -> list[str]:
     assert split in SPLITS, split
     with open(join(root, "split.json")) as fh:
         return [join(root, rel) for rel in json.load(fh)[split]]
+
+
+def main() -> None:
+    """Write <root>/split.json for rollouts stored as <root>/**/rollout_*.npz (CarRacing thread_k/ dirs)."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    names = sorted(relpath(f, args.root) for f in glob.glob(join(args.root, "**", "rollout_*.npz"), recursive=True))
+    split = make_split(names, [0.0] * len(names), seed=args.seed)
+    split["meta"] = {"split_seed": args.seed}
+    with open(join(args.root, "split.json"), "w") as fh:
+        json.dump(split, fh, indent=1)
+    print({k: len(split[k]) for k in SPLITS})
+
+
+if __name__ == "__main__":
+    main()
