@@ -46,7 +46,7 @@ def encode_frames(vae, frames_uint8, device):
     x = torch.as_tensor(frames_uint8, device=device).permute(0, 3, 1, 2).float() / 255
     if x.shape[-1] != RED_SIZE:
         x = F.interpolate(x, size=RED_SIZE, mode="bilinear", align_corners=True)
-    mu, _ = vae.encoder(x)
+    mu, _ = vae.encoder(x.contiguous())       # permute() leaves x non-contiguous; the encoder uses view()
     return mu
 
 
