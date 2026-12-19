@@ -54,6 +54,16 @@ def clip_actions(a):
     return torch.max(torch.min(a, ACT_HIGH.to(a.device)), ACT_LOW.to(a.device))
 
 
+def rollout_files(data_dir, train=True):
+    """Same files and split as data/loaders.py (ctallec): every <data_dir>/<subdir>/*.npz, last 600 = test."""
+    import os
+    files = [join(data_dir, sd, f) for sd in os.listdir(data_dir) if os.path.isdir(join(data_dir, sd))
+             for f in os.listdir(join(data_dir, sd)) if f.endswith(".npz")]
+    if not files:
+        raise FileNotFoundError(f"no rollouts (*.npz) in subfolders of {data_dir}; pass --data_dir")
+    return files[:-600] if train else files[-600:]
+
+
 class RewardHead(nn.Module):
     """(memory features after the action, next latent) -> (reward, done logit)."""
 
@@ -78,7 +88,7 @@ class DreamEnv:
     def __init__(self, memory, reward_head, vae, data_dir, device, tau=1.0, n_start_files=200,
                  sample_done=True, seed=0):
         self.M, self.R, self.device, self.tau, self.sample_done = memory, reward_head, device, tau, sample_done
-        files = sorted(glob.glob(join(data_dir, "train", "*.npz")))
+        files = rollout_files(data_dir, train=True)
         rng = np.random.default_rng(seed)
         files = [files[i] for i in rng.permutation(len(files))[:n_start_files]]
         frames = np.stack([np.load(f)["observations"][0] for f in files])
