@@ -42,10 +42,27 @@ parser.add_argument('--max-workers', type=int, help='Maximum number of workers.'
                     default=32)
 parser.add_argument('--memory', type=str, default='original',          # CHANGED
                     help="'original' (exp_dir/mdrnn) or a folder name in exp_dir/memory/")
+parser.add_argument('--max-generations', type=int, default=0,             # CHANGED
+                    help="stop after this many generations in total (0 = no limit, as the original)")
+parser.add_argument('--fresh', action='store_true',                       # CHANGED
+                    help="ignore ctrl_<memory>/cma_state.pkl and restart CMA-ES from best.tar (old behaviour)")
 args = parser.parse_args()
 
+# CHANGED: the full CMA-ES state is saved every 3 generations to ctrl_<memory>/cma_state.pkl, so a
+# preempted / requeued / resubmitted job CONTINUES (same sigma, same generation count, same wandb run)
+# instead of restarting CMA-ES from best.tar with sigma 0.1.
+import pickle
+cma_file = join(args.logdir, 'ctrl_' + args.memory, 'cma_state.pkl')
+resume = None
+if exists(cma_file) and not args.fresh:
+    with open(cma_file, 'rb') as fh:
+        resume = pickle.load(fh)
+
 import wandb
-wandb.init(config=vars(args))
+if resume is not None and resume.get('wandb_id'):
+    wandb.init(config=vars(args), id=resume['wandb_id'], resume='allow')
+else:
+    wandb.init(config=vars(args))
 
 # Max number of workers. M
 
@@ -163,7 +180,7 @@ cur_best = None
 ctrl_file = join(ctrl_dir, 'best.tar')
 print("Attempting to load previous best...")
 if exists(ctrl_file):
-    state = torch.load(ctrl_file, map_location={'cuda:0': 'cpu'}, weights_only=False)
+    state = torch.load(ctrl_file, map_location={'cuda:0': 'cpu'})
     cur_best = - state['reward']
     controller.load_state_dict(state['state_dict'])
     print("Previous best was {}...".format(-cur_best))
@@ -174,7 +191,14 @@ es = cma.CMAEvolutionStrategy(flatten_parameters(parameters), 0.1,
 
 epoch = 0
 log_step = 3
+if resume is not None:                                                   # CHANGED
+    es, epoch, cur_best = resume['es'], resume['generation'] + 1, resume['cur_best']
+    print("Continuing CMA-ES from generation {} (sigma {:.4g}, best {})".format(
+        resume['generation'], es.sigma, None if cur_best is None else -cur_best))
 while not es.stop():
+    if args.max_generations and epoch >= args.max_generations:              # CHANGED
+        print("Reached max generations ({}), stopping...".format(args.max_generations))
+        break
     if cur_best is not None and - cur_best > args.target_return:
         print("Already better than target, breaking...")
         break
@@ -225,6 +249,11 @@ while not es.stop():
             print("Terminating controller training with value {}...".format(best))
             break
 
+    if epoch % log_step == log_step - 1:                                   # CHANGED: ~12 MB, every 3 gens
+        with open(cma_file + '.tmp', 'wb') as fh:
+            pickle.dump({'es': es, 'generation': epoch, 'cur_best': cur_best,
+                         'wandb_id': wandb.run.id if wandb.run else None}, fh)
+        import os; os.replace(cma_file + '.tmp', cma_file)
 
     epoch += 1
 
