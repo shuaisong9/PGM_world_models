@@ -30,5 +30,5 @@ TAUS=(1.0         1.15     1.0      1.0)
 i=$SLURM_ARRAY_TASK_ID
 LOGDIR=${LOGDIRS[$i]}; MEMORY=${MEMORIES[$i]}; TAU=${TAUS[$i]}
 NAME=${MEMORY}_dream; [ "$TAU" != "1.0" ] && NAME=${NAME}_tau${TAU}
-export WANDB_ENTITY=dionessa WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=controller_dream WANDB_NAME=controller_$NAME
+export WANDB_ENTITY=dionessa WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=controller_dream WANDB_NAME=controller_${NAME}-${SLURM_JOB_ID}
 python traincontroller_dream.py --logdir "$LOGDIR" --memory "$MEMORY" --tau "$TAU" --name "$NAME"
