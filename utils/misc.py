@@ -1,5 +1,6 @@
 """ Various auxiliary utilities """
 import math
+import os
 from os.path import join, exists
 import torch
 from torchvision import transforms
@@ -12,9 +13,9 @@ try:  # CarRacing is only needed by the controller/rollout code, not by V/M trai
 except ImportError:
     gym = None
 
-# Hardcoded for now
-ASIZE, LSIZE, RSIZE, RED_SIZE, SIZE =\
-    2, 32, 256, 64, 64  # Duckietown: 2 wheel commands, 64x64 frames
+# ASIZE: 3 for CarRacing (steer, gas, brake), 2 for Duckietown (wheel commands); set by the run scripts
+ASIZE = int(os.environ.get("ASIZE", 3))
+LSIZE, RSIZE, RED_SIZE, SIZE = 32, 256, 64, 64
 
 # Same
 transform = transforms.Compose([

@@ -2,7 +2,7 @@
 # CarRacing reruns with the fixed split, loader, seeds and equal training budgets. Run from the repo root.
 #   bash run_carracing.sh [stage]    stage in: data split all
 set -euo pipefail
-export WANDB_MODE=disabled SDL_VIDEODRIVER=dummy
+export WANDB_MODE=disabled SDL_VIDEODRIVER=dummy ASIZE=3
 PY=${PY:-../pgm-train/bin/python}
 DATA=${DATA:-$HOME/duckietown/data/carracing}
 LOGS=${LOGS:-$HOME/duckietown/logs}

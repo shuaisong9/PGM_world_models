@@ -3,7 +3,7 @@
 #   bash duckietown/run_all.sh [stage]    stage in: convert vae encode killtest memory rssm kvae lgssm evaluate all
 #   GPU=0 bash duckietown/run_all.sh kvae   (default GPU 1)
 set -euo pipefail
-export CUDA_VISIBLE_DEVICES=${GPU:-1} WANDB_MODE=disabled
+export CUDA_VISIBLE_DEVICES=${GPU:-1} WANDB_MODE=disabled ASIZE=2
 PY=${PY:-../pgm-train/bin/python}
 SRC=${SRC:-$HOME/duckietown/data/pgm-sim-v1}
 DATA=${DATA:-$HOME/duckietown/data/pgm-sim-v1-64}
