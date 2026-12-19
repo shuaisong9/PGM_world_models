@@ -135,6 +135,8 @@ class DreamEnv:
         frames = np.stack([np.load(f)["observations"][0] for f in files])
         self.start_z = encode_frames(vae, frames, device)          # (n_start, LSIZE)
         self.ensemble = hasattr(memory, "members")
+        self.z_max = max(10.0, 3 * float(self.start_z.abs().max()))   # beyond these: numerical blow-up
+        self.feat_max = 1e3
 
     @torch.no_grad()
     def rollout(self, W, b, n_episodes, time_limit=1000, start_idx=None):
@@ -165,13 +167,17 @@ class DreamEnv:
                 z_next = zs[member, torch.arange(B, device=self.device)].float()
             # numerical blow-up of the model's state (seen with the KVAE under unstable regimes): the dream of
             # that episode is over; it keeps paying the per-frame -0.1 (no tiles), so breaking the model never pays
-            bad = ~(_rows_finite(state, B).to(self.device) & torch.isfinite(z_next).all(-1)) & ~broken
+            feat = state[0].float()
+            ok = _rows_finite(state, B).to(self.device) & torch.isfinite(z_next).all(-1) & torch.isfinite(feat).all(-1)
+            ok &= (z_next.abs().amax(-1) <= self.z_max) & (feat.abs().amax(-1) <= self.feat_max)
+            bad = ~ok & ~broken
             if bad.any():
                 broken |= bad
                 init = init if init is not None else self.M.initial_state(B, self.device)
                 state = _reset_rows(state, init, broken)
                 z_next = torch.where(broken[:, None], self.start_z[start_idx], z_next)
             r = self.R.expected_reward(state[0].float(), z, z_next)
+            broken |= ~torch.isfinite(r)
             ret = ret + torch.where(broken, self.R.r_neg.expand_as(r), r)
             z = z_next
         self.n_broken += int(broken.sum()); self.n_episodes += B
