@@ -1,7 +1,7 @@
 """ Shared pieces for training the controller in a dream.
 
-    RewardHead   predicts the reward and the episode end of a transition from the memory
-                 state after the action and the next latent: (state[0], z_{t+1}) -> (r_t, done_t)
+    RewardHead   predicts the probability that a transition reaches a new track tile, from the memory
+                 state after the action and the latents before and after it: (state[0], z_t, z_{t+1}) -> E[r_t]
     DreamEnv     a batched, GPU "environment" in which the memory model replaces CarRacing:
                  every step samples z_{t+1} ~ p(z' | h) and a reward from the RewardHead.
 
@@ -61,20 +61,30 @@ def rollout_files(data_dir, train=True):
              for f in os.listdir(join(data_dir, sd)) if f.endswith(".npz")]
     if not files:
         raise FileNotFoundError(f"no rollouts (*.npz) in subfolders of {data_dir}; pass --data_dir")
+    if len(files) <= 600:                    # tiny datasets (tests): use everything
+        return files
     return files[:-600] if train else files[-600:]
 
 
 class RewardHead(nn.Module):
-    """(memory features after the action, next latent) -> (reward, done logit)."""
+    """CarRacing reward is -0.1 per frame plus about +2.8 when the car reaches a new track tile (about 1% of steps
+    in our rollouts). So we predict the EVENT "new tile" as a probability, from the memory features after the action
+    and the latent before and after it (the motion of the road between z_t and z_{t+1} is the visible cue):
+        p_t = sigmoid(f(feat_{t+1}, z_t, z_{t+1})),    E[r_t] = r_neg + p_t (r_pos - r_neg).
+    Episodes in the data end only at the 1000-step limit, so there is no done prediction: dreams run 1000 steps."""
 
-    def __init__(self, feat_dim=RSIZE, latents=LSIZE, hidden=256):
+    def __init__(self, feat_dim=RSIZE, latents=LSIZE, hidden=256, r_neg=-0.1, r_pos=2.8):
         super().__init__()
-        self.net = nn.Sequential(nn.Linear(feat_dim + latents, hidden), nn.ELU(),
-                                 nn.Linear(hidden, hidden), nn.ELU(), nn.Linear(hidden, 2))
+        self.net = nn.Sequential(nn.Linear(feat_dim + 2 * latents, hidden), nn.ELU(),
+                                 nn.Linear(hidden, hidden), nn.ELU(), nn.Linear(hidden, 1))
+        self.register_buffer("r_neg", torch.tensor(float(r_neg)))
+        self.register_buffer("r_pos", torch.tensor(float(r_pos)))
 
-    def forward(self, feat, z_next):
-        out = self.net(torch.cat([feat, z_next], -1))
-        return out[..., 0], out[..., 1]
+    def logit(self, feat, z, z_next):
+        return self.net(torch.cat([feat, z, z_next], -1)).squeeze(-1)
+
+    def expected_reward(self, feat, z, z_next):
+        return self.r_neg + torch.sigmoid(self.logit(feat, z, z_next)) * (self.r_pos - self.r_neg)
 
 
 class DreamEnv:
@@ -82,12 +92,12 @@ class DreamEnv:
 
     step semantics match the real pipeline (utils/misc_memory.py):
         a_t = controller(z_t, state[0]);  state = M.step(a_t, z_t, state);
-        z_{t+1} ~ M.sample_next(state, tau);  r_t, done_t ~ RewardHead(state[0], z_{t+1})
+        z_{t+1} ~ M.sample_next(state, tau);  r_t = E[r | state[0], z_t, z_{t+1}] from the RewardHead
     """
 
     def __init__(self, memory, reward_head, vae, data_dir, device, tau=1.0, n_start_files=200,
-                 sample_done=True, seed=0):
-        self.M, self.R, self.device, self.tau, self.sample_done = memory, reward_head, device, tau, sample_done
+                 seed=0):
+        self.M, self.R, self.device, self.tau = memory, reward_head, device, tau
         files = rollout_files(data_dir, train=True)
         rng = np.random.default_rng(seed)
         files = [files[i] for i in rng.permutation(len(files))[:n_start_files]]
@@ -111,25 +121,17 @@ class DreamEnv:
         if self.ensemble:                                          # one member per dream (PETS)
             member = torch.arange(B, device=self.device) % len(self.M.members)
         ret = torch.zeros(B, device=self.device)
-        alive = torch.ones(B, dtype=torch.bool, device=self.device)
         for _ in range(time_limit):
             inp = torch.cat([z, state[0].float()], -1)
             a = clip_actions(torch.einsum("bad,bd->ba", Wb, inp) + bb)
             state = self.M.step(a, z, state)
             if member is None:
-                z = self.M.sample_next(state, self.tau).float()
+                z_next = self.M.sample_next(state, self.tau).float()
             else:
                 zs = torch.stack([m.sample_next(s, self.tau) for m, s in zip(self.M.members, state[1])])
-                z = zs[member, torch.arange(B, device=self.device)].float()
-            r, d_logit = self.R(state[0].float(), z)
-            ret = ret + r * alive
-            if self.sample_done:
-                done = torch.bernoulli(torch.sigmoid(d_logit)).bool()
-            else:
-                done = torch.sigmoid(d_logit) > 0.5
-            alive = alive & ~done
-            if not alive.any():
-                break
+                z_next = zs[member, torch.arange(B, device=self.device)].float()
+            ret = ret + self.R.expected_reward(state[0].float(), z, z_next)
+            z = z_next
         return ret.view(P, n_episodes)
 
 

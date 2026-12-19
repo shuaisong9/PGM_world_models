@@ -54,7 +54,7 @@ M = load_any_memory(args.logdir, args.memory, device)
 head = RewardHead().to(device).eval()
 rh = torch.load(join(args.logdir, "dream", args.memory, "reward_head.tar"), map_location=device, weights_only=False)
 head.load_state_dict(rh["state_dict"])
-print(f"reward head: epoch {rh['epoch']}, test reward MSE {rh['reward_mse']:.4f}, R^2 {rh['reward_r2']:.3f}")
+print(f"reward head: epoch {rh['epoch']}, tile AUC {rh['tile_auc']:.3f}, reward R^2 {rh['reward_r2']:.3f}")
 for q in list(M.parameters()) + list(head.parameters()):
     q.requires_grad_(False)
 env = DreamEnv(M, head, vae, args.data_dir, device, tau=args.tau, seed=args.seed)

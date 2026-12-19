@@ -1,8 +1,8 @@
 """ Step 1 of the dream experiment: teach the (frozen) memory model to predict rewards.
 
 The memory models were trained without reward prediction, so we fit a small RewardHead on top
-of each FROZEN memory model: from the memory state after action a_t and the next latent z_{t+1},
-predict the reward r_t and whether the episode ends.
+of each FROZEN memory model: from the memory state after action a_t and the latents z_t, z_{t+1},
+predict whether the step reaches a new track tile (the only non-constant part of CarRacing's reward).
 
     python train_reward_head.py --logdir exp_dir --memory original
     -> exp_dir/dream/<memory>/reward_head.tar
@@ -26,7 +26,7 @@ p.add_argument("--logdir", default="exp_dir")
 p.add_argument("--memory", default="original")
 p.add_argument("--data_dir", default="datasets/carracing")
 p.add_argument("--seq_len", type=int, default=32)
-p.add_argument("--epochs", type=int, default=20)
+p.add_argument("--epochs", type=int, default=30)
 p.add_argument("--steps_per_epoch", type=int, default=300)
 p.add_argument("--lr", type=float, default=1e-3)
 p.add_argument("--num_workers", type=int, default=4)
@@ -62,7 +62,7 @@ if not args.no_wandb:
 
 @torch.no_grad()
 def features(data):
-    """-> memory features after each action (B, S, RSIZE), next latents (B, S, L), rewards, terminals."""
+    """-> memory features after each action (B, S, RSIZE), latents, next latents (B, S, L), rewards."""
     obs, action, reward, terminal, next_obs = [d.to(device).float() for d in data]
     B, S = action.shape[:2]
     def enc(x):
@@ -74,42 +74,57 @@ def features(data):
     for t in range(S):
         state = M.step(action[:, t], z[:, t], state)
         feats.append(state[0].float())
-    return torch.stack(feats, 1), zn, reward, terminal
+    return torch.stack(feats, 1), z, zn, reward
 
 
-best = float("inf")
+def auc(score, label):
+    """Area under the ROC curve (rank formula): P(score of a tile step > score of a non-tile step)."""
+    order = np.argsort(score); ranks = np.empty(len(score)); ranks[order] = np.arange(1, len(score) + 1)
+    npos = label.sum(); nneg = len(label) - npos
+    return float((ranks[label == 1].sum() - npos * (npos + 1) / 2) / max(npos * nneg, 1))
+
+
+best = -1.0
 for epoch in range(args.epochs):
     tr.dataset.load_next_buffer(); head.train()
     for i, data in enumerate(tr):
         if i >= args.steps_per_epoch:
             break
-        f, zn, r, d = features(data)
-        r_hat, d_logit = head(f, zn)
-        pos = d.mean().clamp(min=1e-4)
-        loss = F.mse_loss(r_hat, r) + F.binary_cross_entropy_with_logits(
-            d_logit, d, pos_weight=((1 - pos) / pos).clamp(max=100.0))
+        f, z, zn, r = features(data)
+        y = (r > 0).float()                                       # new-tile event
+        pos = y.mean().clamp(min=1e-3)
+        loss = F.binary_cross_entropy_with_logits(head.logit(f, z, zn), y, pos_weight=((1 - pos) / pos).clamp(max=200.0))
         opt.zero_grad(); loss.backward(); opt.step()
-    # ---- test: reward MSE vs a constant baseline, done accuracy
+    # ---- test: how well the tile events are ranked (AUC) and how much reward variance the expectation explains
     te.dataset.load_next_buffer(); head.eval()
-    se, se0, n, tp, fn, fp = 0.0, 0.0, 0, 0, 0, 0
+    S, Y, R, E = [], [], [], []
     with torch.no_grad():
         for j, data in enumerate(te):
-            if j >= 40:
+            if j >= 60:
                 break
-            f, zn, r, d = features(data)
-            r_hat, d_logit = head(f, zn)
-            se += ((r_hat - r) ** 2).sum().item(); se0 += ((r - r.mean()) ** 2).sum().item(); n += r.numel()
-            pd = torch.sigmoid(d_logit) > 0.5
-            tp += (pd & (d > 0.5)).sum().item(); fn += (~pd & (d > 0.5)).sum().item(); fp += (pd & (d < 0.5)).sum().item()
-    mse, r2 = se / n, 1 - se / max(se0, 1e-12)
-    print(f"[{args.memory}] epoch {epoch}: reward MSE {mse:.4f}  R^2 {r2:.3f}  "
-          f"done recall {tp / max(tp + fn, 1):.2f}  false alarms {fp}", flush=True)
+            f, z, zn, r = features(data)
+            S.append(head.logit(f, z, zn).flatten().cpu()); Y.append((r > 0).flatten().cpu()); R.append(r.flatten().cpu())
+    S, Y, R = torch.cat(S).numpy(), torch.cat(Y).numpy().astype(int), torch.cat(R).numpy()
+    # calibrate the probability scale on the test set (pos_weight training inflates p): p = sigmoid(logit + b)
+    b = np.log(max(Y.mean(), 1e-4) / max((1 / (1 + np.exp(-S))).mean(), 1e-6))
+    P = 1 / (1 + np.exp(-(S + b)))
+    Ehat = float(head.r_neg) + P * (float(head.r_pos) - float(head.r_neg))
+    r2 = 1 - ((Ehat - R) ** 2).sum() / max(((R - R.mean()) ** 2).sum(), 1e-12)
+    a = auc(S, Y); k = max(int(Y.sum()), 1)
+    prec_at_k = float(Y[np.argsort(-S)[:k]].mean())
+    print(f"[{args.memory}] epoch {epoch}: tile AUC {a:.3f}  precision@k {prec_at_k:.3f} (base rate {Y.mean():.4f})  "
+          f"reward R^2 {r2:.3f}", flush=True)
     if run:
-        run.log({"epoch": epoch, "reward_mse": mse, "reward_r2": r2, "done_recall": tp / max(tp + fn, 1)})
-    if mse < best:
-        best = mse
-        torch.save({"state_dict": head.state_dict(), "epoch": epoch, "reward_mse": mse, "reward_r2": r2,
-                    "memory": args.memory}, join(out_dir, "reward_head.tar"))
-print(f"saved {out_dir}/reward_head.tar (best reward MSE {best:.4f})")
+        run.log({"epoch": epoch, "tile_auc": a, "precision_at_k": prec_at_k, "reward_r2": r2})
+    if a > best:
+        best = a
+        with torch.no_grad():
+            head.net[-1].bias += torch.tensor(b, dtype=head.net[-1].bias.dtype, device=device)   # bake calibration in
+        torch.save({"state_dict": head.state_dict(), "epoch": epoch, "tile_auc": a, "precision_at_k": prec_at_k,
+                    "reward_r2": float(r2), "base_rate": float(Y.mean()), "memory": args.memory},
+                   join(out_dir, "reward_head.tar"))
+        with torch.no_grad():
+            head.net[-1].bias -= torch.tensor(b, dtype=head.net[-1].bias.dtype, device=device)
+print(f"saved {out_dir}/reward_head.tar (best tile AUC {best:.3f})")
 if run:
     run.finish()
