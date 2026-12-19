@@ -26,3 +26,4 @@ run split && $PY -m data.split --root "$DATA" --seed 0
 # one VAE epoch = one buffer of 1000 of the 8000 train rollouts; 24 epochs = 3 full passes
 run vae && $PY trainvae.py --logdir "$LOGDIR" --data_dir "$DATA" --batch-size 256 --buffer_size 1000 \
   --epochs 24 --seed 123 --noreload --nosamples > "$LOGS/carracing-vae.out" 2>&1
+exit 0
