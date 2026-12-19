@@ -42,6 +42,7 @@ from utils.misc import LSIZE, ASIZE, RED_SIZE, SIZE
 from data.loaders import RolloutSequenceDataset
 from models.vae import VAE
 from models.kvae import KalmanDynamics
+from utils.runlog import log_run, seed_everything
 from exp_utils import (get_device, init_wandb, log_wandb, finish_wandb, load_models,
                        predictive_mean, write_csv, print_table, new_figure, save_figure, BSIZE)
 
@@ -73,7 +74,7 @@ p.add_argument('--out', default='eval_results')
 p.add_argument('--no_wandb', action='store_true')
 args = p.parse_args()
 device = get_device()
-torch.manual_seed(args.seed)
+seed_everything(args.seed)
 KDIR = join(args.logdir, "kvae")
 
 
@@ -134,6 +135,7 @@ def elbo_terms(vae, dyn, x, u, sample=True):
 def train():
     joint, K = VARIANTS[args.variant]
     out_dir = join(KDIR, args.variant + args.tag); os.makedirs(out_dir, exist_ok=True)
+    log_run(out_dir, vars(args), args.seed)
     run = init_wandb(args, f"exp8_kvae_{args.variant}{args.tag}", job_type="train")
     vae = load_base_vae()
     dyn = KalmanDynamics(LSIZE, ASIZE, args.state_dim, K).to(device)

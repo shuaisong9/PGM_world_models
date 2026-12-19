@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Reproduces every number in RESULTS.md. Run from the repo root on branch 'duckietown'.
-#   bash duckietown/run_all.sh [stage]    stage in: convert vae encode killtest memory lgssm evaluate all
+#   bash duckietown/run_all.sh [stage]    stage in: convert vae encode killtest memory rssm kvae lgssm evaluate all
+#   GPU=0 bash duckietown/run_all.sh kvae   (default GPU 1)
 set -euo pipefail
-export CUDA_VISIBLE_DEVICES=1 WANDB_MODE=disabled
+export CUDA_VISIBLE_DEVICES=${GPU:-1} WANDB_MODE=disabled
 PY=${PY:-../pgm-train/bin/python}
 SRC=${SRC:-$HOME/duckietown/data/pgm-sim-v1}
 DATA=${DATA:-$HOME/duckietown/data/pgm-sim-v1-64}
@@ -29,6 +30,20 @@ if run memory; then
     $PY train_lstm_mdrnn.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
       --noreload > "$LOGS/pgm-mdrnn-s$s.out" 2>&1 &
   done
+  wait
+fi
+if run rssm; then
+  for s in $SEEDS; do
+    $PY train_rssm.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
+      --optim adam --lr 3e-4 --clip 100 --noreload > "$LOGS/pgm-rssm-s$s.out" 2>&1 &
+  done
+  wait
+fi
+if run kvae; then
+  for v in frozen_k8 joint_k8; do for s in $SEEDS; do
+    $PY exp8_kvae.py --logdir "$LOGDIR" --data_dir "$DATA" --variant $v --train --epochs 100 \
+      --steps_per_epoch 600 --seed "$s" --tag "_s$s" > "$LOGS/pgm-kvae-$v-s$s.out" 2>&1 &
+  done; done
   wait
 fi
 if run lgssm; then
