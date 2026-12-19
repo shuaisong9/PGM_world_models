@@ -70,6 +70,14 @@ METRICS = [("nll_per_dim", "NLL / dim"), ("energy_score", "energy score"), ("ood
 memory_of = lambda n: re.sub(r"_dream.*$", "", n)
 
 
+def spearman(x, y, n_perm=20000):
+    """Spearman rank correlation with a permutation p-value (numpy only, no scipy)."""
+    rk = lambda v: np.argsort(np.argsort(v)).astype(float)
+    a, b = rk(np.asarray(x)), rk(np.asarray(y))
+    rho = float(np.corrcoef(a, b)[0, 1])
+    perm = np.array([np.corrcoef(a, np.random.default_rng(i).permutation(b))[0, 1] for i in range(n_perm)])
+    return rho, float((np.abs(perm) >= abs(rho) - 1e-12).mean())
+
 def summary(r):
     m, se = r.mean(), r.std(ddof=1) / np.sqrt(len(r))
     return m, 1.96 * se
@@ -173,12 +181,11 @@ for x in rows:
 for t in tests:
     print(f"{t['dream_controller']} vs {t['reference']} ({t['comparison']}): {t['dream_mean']} vs {t['reference_mean']}, "
           f"difference {t['difference']}, p {'< 0.00005' if t['p_value'] == 0 else '= ' + str(t['p_value'])}")
-from scipy.stats import spearmanr
 real_rows = [x for x in rows if x["trained_in"] == "real game"]
 for k, t in METRICS:
     pts = [(x[f"memory_{k}"], x["mean"]) for x in real_rows if f"memory_{k}" in x]
     if len(pts) >= 4:
-        rho, pv = spearmanr([a_ for a_, _ in pts], [b_ for _, b_ in pts])
+        rho, pv = spearman([a_ for a_, _ in pts], [b_ for _, b_ in pts], 5000)
         print(f"real-trained: Spearman(real return, memory {k}) = {rho:+.2f} (p = {pv:.3f}, n = {len(pts)}; "
               f"negative = better prediction goes with better driving)")
 print(f"saved {OUT}/dream_vs_real.csv, dream_vs_real_tests.csv, fig_dream_vs_real.png")
