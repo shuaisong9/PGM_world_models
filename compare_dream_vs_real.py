@@ -47,6 +47,26 @@ if not ctrls:
     raise SystemExit("no eval_results/controller_test_*.csv found")
 
 is_dream = lambda n: "_dream" in n
+base = lambda n: re.sub(r"_v2$", "", n)
+
+
+def read_metrics(paths, key_cols):
+    merged = {}
+    for f in paths:
+        with open(f) as fh:
+            for r in csv.DictReader(fh):
+                key = tuple(r[c] for c in key_cols)
+                merged.setdefault(key, {}).update(
+                    {k: float(v) for k, v in r.items() if k not in key_cols and v not in ("", None)})
+    return merged
+
+
+# memory-model prediction quality, main comparison (in distribution), plus E7 under distribution shift
+MEM = {k[0]: v for k, v in read_metrics(sorted(glob.glob(join(RES, "memory_metrics*.csv"))), ["model"]).items()}
+for (dset, m), vals in read_metrics(sorted(glob.glob(join(RES, "exp7_ood", "results*.csv"))), ["dataset", "model"]).items():
+    if dset.startswith("ood") and "energy_score" in vals:
+        MEM.setdefault(m, {})["ood_energy_score"] = vals["energy_score"]
+METRICS = [("nll_per_dim", "NLL / dim"), ("energy_score", "energy score"), ("ood_energy_score", "energy score,\nshifted (E7)")]
 memory_of = lambda n: re.sub(r"_dream.*$", "", n)
 
 
@@ -65,12 +85,16 @@ rows = []
 for n, d in ctrls.items():
     r = np.array(list(d.values()))
     m, ci = summary(r)
-    rows.append(dict(controller=n, trained_in="dream" if is_dream(n) else "real game", n_tracks=len(r),
-                     mean=round(m, 1), ci95=round(ci, 1), median=round(float(np.median(r)), 1),
-                     frac_ge_900=round(float((r >= 900).mean()), 3)))
+    row = dict(controller=n, trained_in="dream" if is_dream(n) else "real game", memory=base(memory_of(n)),
+               n_tracks=len(r), mean=round(m, 1), ci95=round(ci, 1), median=round(float(np.median(r)), 1),
+               frac_ge_900=round(float((r >= 900).mean()), 3))
+    for k, _ in METRICS:
+        if k in MEM.get(row["memory"], {}):
+            row[f"memory_{k}"] = round(MEM[row["memory"]][k], 4)
+    rows.append(row)
 rows.sort(key=lambda x: -x["mean"])
 with open(join(OUT, "dream_vs_real.csv"), "w", newline="") as fh:
-    w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+    w = csv.DictWriter(fh, fieldnames=list(dict.fromkeys(k for x in rows for k in x))); w.writeheader(); w.writerows(rows)
 
 real = [x for x in rows if x["trained_in"] == "real game"]
 best_real = real[0]["controller"] if real else None
@@ -92,7 +116,10 @@ if tests:
         w = csv.DictWriter(fh, fieldnames=list(tests[0])); w.writeheader(); w.writerows(tests)
 
 # ---------------------------------------------------------------- figure
-fig, ax = plt.subplots(figsize=(8, 0.42 * len(rows) + 1.4))
+mets = [(k, t) for k, t in METRICS if any(f"memory_{k}" in x for x in rows)]
+fig, axes = plt.subplots(1, 1 + len(mets), figsize=(8 + 1.9 * len(mets), 0.42 * len(rows) + 1.6), sharey=True,
+                         gridspec_kw={"width_ratios": [4] + [1.2] * len(mets), "wspace": 0.32})
+axes = np.atleast_1d(axes); ax = axes[0]
 for i, x in enumerate(rows):
     col = DREAM_C if x["trained_in"] == "dream" else REAL_C
     r = np.array(list(ctrls[x["controller"]].values()))
@@ -100,6 +127,24 @@ for i, x in enumerate(rows):
     ax.errorbar(x["mean"], i, xerr=x["ci95"], fmt="o", color=col, ms=8, mec="white", mew=1.5,
                 elinewidth=2, capsize=0, zorder=3)
     ax.text(1.005, i, f"{x['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=8, color=TEXT)
+# memory metrics: one panel each, own axis (lower is better); dream rows show their memory's value as a hollow marker
+for axm, (k, title) in zip(axes[1:], mets):
+    vals = [x.get(f"memory_{k}") for x in rows]
+    for i, (x, v) in enumerate(zip(rows, vals)):
+        if v is None:
+            axm.text(0.5, i, "n/a", transform=axm.get_yaxis_transform(), ha="center", va="center", fontsize=7, color=TEXT2)
+            continue
+        dream = x["trained_in"] == "dream"
+        axm.scatter(v, i, s=40, color="white" if dream else REAL_C, edgecolors=DREAM_C if dream else REAL_C,
+                    linewidths=1.5, zorder=3)
+    axm.set_title(title + "\n(lower = better)", fontsize=8, color=TEXT)
+    axm.grid(axis="x", color=GRID, lw=0.8); axm.set_axisbelow(True)
+    for sp in ("top", "right", "left"):
+        axm.spines[sp].set_visible(False)
+    axm.tick_params(axis="x", labelsize=7, colors=TEXT2, labelrotation=45); axm.tick_params(axis="y", length=0)
+    present = [v for v in vals if v is not None]
+    pad = 0.15 * (max(present) - min(present) + 1e-9)
+    axm.set_xlim(min(present) - pad, max(present) + pad)
 ax.set_yticks(range(len(rows)), [x["controller"] for x in rows], fontsize=8, color=TEXT)
 ax.set_ylim(len(rows) - 0.5, -1.3)                 # room at the top for the reference labels
 ax.axvline(900, ls=(0, (2, 3)), color=TEXT2, lw=1, zorder=1)
@@ -113,9 +158,13 @@ for s in ("top", "right", "left"):
 ax.tick_params(axis="x", labelsize=8, colors=TEXT2); ax.tick_params(axis="y", length=0)
 h = [plt.Line2D([], [], marker="o", ls="", color=REAL_C, ms=7, label="trained in the real game"),
      plt.Line2D([], [], marker="o", ls="", color=DREAM_C, ms=7, label="trained in the dream")]
-ax.legend(handles=h, loc="lower right", fontsize=8, frameon=False)
-ax.set_title("Dream-trained vs real-trained controllers, tested in the real game", fontsize=10, color=TEXT, loc="left")
-fig.tight_layout()
+ax.legend(handles=h, loc="lower center", bbox_to_anchor=(0.5, 1.035), ncol=2, fontsize=8, frameon=False)
+fig.suptitle("Dream-trained vs real-trained controllers, tested in the real game", fontsize=11, color=TEXT, x=0.02, ha="left")
+if mets:
+    fig.text(0.99, 0.005, "right panels: prediction quality of the controller's memory model (main comparison; E7 = distribution shift). "
+             "Hollow = dream-trained (same memory). n/a = not evaluated on the frozen VAE's latents.",
+             fontsize=6.5, color=TEXT2, ha="right", va="bottom")
+fig.subplots_adjust(left=0.2, right=0.97, top=0.86, bottom=0.12)
 fig.savefig(join(OUT, "fig_dream_vs_real.png"), dpi=170)
 
 print(f"{'controller':38s} {'trained in':10s} {'mean':>7s} {'±95%':>6s} {'median':>7s} {'>=900':>6s}")
@@ -124,4 +173,12 @@ for x in rows:
 for t in tests:
     print(f"{t['dream_controller']} vs {t['reference']} ({t['comparison']}): {t['dream_mean']} vs {t['reference_mean']}, "
           f"difference {t['difference']}, p {'< 0.00005' if t['p_value'] == 0 else '= ' + str(t['p_value'])}")
+from scipy.stats import spearmanr
+real_rows = [x for x in rows if x["trained_in"] == "real game"]
+for k, t in METRICS:
+    pts = [(x[f"memory_{k}"], x["mean"]) for x in real_rows if f"memory_{k}" in x]
+    if len(pts) >= 4:
+        rho, pv = spearmanr([a_ for a_, _ in pts], [b_ for _, b_ in pts])
+        print(f"real-trained: Spearman(real return, memory {k}) = {rho:+.2f} (p = {pv:.3f}, n = {len(pts)}; "
+              f"negative = better prediction goes with better driving)")
 print(f"saved {OUT}/dream_vs_real.csv, dream_vs_real_tests.csv, fig_dream_vs_real.png")
