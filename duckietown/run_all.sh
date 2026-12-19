@@ -58,4 +58,26 @@ if run evaluate; then
       --readout $ro --dims $dims --burst_len $b
   done; done; done
 fi
+# new test episodes (pgm_collect.py --seed 1), evaluated once; BELIEFS limits the models, e.g. before the KVAEs finish
+FRESH_SRC=${FRESH_SRC:-$HOME/duckietown/data/pgm-sim-fresh}
+FRESH=${FRESH:-$HOME/duckietown/data/pgm-sim-fresh-64}
+FRESH_OUT=${FRESH_OUT:-$HOME/duckietown/results/pgm-2026-12-19}
+BELIEFS=${BELIEFS:-V_hold V+M LGSSM_KF RSSM KVAE_frozen KVAE_joint}
+if run fresh; then
+  $PY -m duckietown.convert --src "$FRESH_SRC" --dst "$FRESH" --all_test
+  $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$FRESH" --prefix fresh/
+fi
+if run kvae_encode; then for s in $SEEDS; do
+  ck="$LOGDIR/kvae/joint_k8_s$s/best.tar"
+  $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DATA" --vae_ckpt "$ck" --prefix "kvae_joint_k8_s$s/"
+  $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$FRESH" --vae_ckpt "$ck" --prefix "kvae_joint_k8_s$s/fresh/"
+  $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$FRESH_OUT/joint_vae_s$s" --dims all --prefix "kvae_joint_k8_s$s/"
+done; fi
+if run evaluate_fresh; then
+  for ro in mlp ridge; do for b in 10 1; do
+    $PY -m duckietown.belief evaluate --logdir "$LOGDIR" --out "$FRESH_OUT/belief/${ro}_active/burst$b" \
+      --readout $ro --dims active --burst_len $b --test_split fresh/test --beliefs $BELIEFS
+  done; done
+fi
 run figures && $PY -m duckietown.figures --out "$OUT"
+exit 0
