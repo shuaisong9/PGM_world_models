@@ -55,6 +55,7 @@ def main() -> None:
     ap.add_argument("--dst", required=True)
     ap.add_argument("--split_seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--all_test", action="store_true", help="put every episode in test (held-out fresh episodes)")
     args = ap.parse_args()
     os.makedirs(join(args.dst, SUBDIR), exist_ok=True)
     srcs = sorted(f for f in os.listdir(args.src) if f.startswith("rollout_") and f.endswith(".npz"))
@@ -62,7 +63,7 @@ def main() -> None:
     jobs = [(join(args.src, s), join(args.dst, n)) for s, n in zip(srcs, names)]
     with ProcessPoolExecutor(args.workers) as ex:
         sigmas = list(ex.map(_job, jobs))
-    split = make_split(names, sigmas, seed=args.split_seed)
+    split = {"train": [], "val": [], "test": names} if args.all_test else make_split(names, sigmas, seed=args.split_seed)
     split["meta"] = {"split_seed": args.split_seed, "src": os.path.abspath(args.src),
                      "sigma": {n: s for n, s in zip(names, sigmas)}}
     with open(join(args.dst, "split.json"), "w") as fh:
