@@ -8,15 +8,18 @@ import gymnasium as gym
 import numpy as np
 from utils.misc import sample_continuous_policy
 
-def generate_data(rollouts, data_dir, noise_type):
+def generate_data(rollouts, data_dir, noise_type, seed=None):
     """ Generates data """
     assert exists(data_dir), "The data directory does not exist..."
 
     env = gym.make("CarRacing-v3")
+    if seed is not None:
+        np.random.seed(seed)
+        env.action_space.seed(seed)
     seq_len = 1000
 
     for i in range(rollouts):
-        env.reset()
+        env.reset(seed=seed if (seed is not None and i == 0) else None)
         if noise_type == 'white':
             a_rollout = [env.action_space.sample() for _ in range(seq_len)]
         elif noise_type == 'brown':
@@ -52,5 +55,6 @@ if __name__ == "__main__":
     parser.add_argument('--policy', type=str, choices=['white', 'brown'],
                         help='Noise type used for action sampling.',
                         default='brown')
+    parser.add_argument('--seed', type=int, default=None)
     args = parser.parse_args()
-    generate_data(args.rollouts, args.dir, args.policy)
+    generate_data(args.rollouts, args.dir, args.policy, args.seed)
