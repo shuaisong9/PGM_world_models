@@ -93,13 +93,14 @@ while not es.stop() and generation < args.max_generations:
     fitness = -R.mean(1)
     es.tell(solutions, fitness.tolist())
     es.disp()
-    log = {"generation": generation, "dream/return_mean": float(R.mean()), "dream/return_max": float(R.mean(1).max()),
+    log = {"dream/broken_frac": env.n_broken / max(env.n_episodes, 1), "generation": generation, "dream/return_mean": float(R.mean()), "dream/return_max": float(R.mean(1).max()),
            "dream/return_min": float(R.mean(1).min()), "cma/sigma": float(es.sigma)}
     if generation % args.eval_every == 0:
         best_sol = solutions[int(np.argmin(fitness))]
         ev = dream_returns([best_sol], args.eval_episodes, starts=eval_starts).ravel()   # 100 fixed dream starts
         log.update({"eval/return": float(ev.mean()), "eval/std": float(ev.std())})
-        print(f"Current dream evaluation: {ev.mean():.1f} +- {ev.std():.1f}", flush=True)
+        print(f"Current dream evaluation: {ev.mean():.1f} +- {ev.std():.1f}"
+              f"  (dreams cut by a model blow-up so far: {env.n_broken}/{env.n_episodes})", flush=True)
         if cur_best is None or -ev.mean() < cur_best:
             cur_best = -ev.mean()
             from utils.misc import load_parameters

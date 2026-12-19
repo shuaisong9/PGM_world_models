@@ -104,8 +104,15 @@ class KVAEMemory(nn.Module):
         _, m, P, C, _ = state
         _, R = self._consts(m.device)
         S = C @ P @ C.transpose(1, 2) + tau * R
+        S = 0.5 * (S + S.transpose(1, 2))
         mean = (C @ m.unsqueeze(-1)).squeeze(-1)
-        return torch.distributions.MultivariateNormal(mean, S).sample().float()
+        # sample by Cholesky without validation: a row whose belief has blown up (inf/nan, e.g. after a long dream
+        # under an unstable regime) gives a non-finite sample instead of raising; the caller decides what to do
+        L, info = torch.linalg.cholesky_ex(S + 1e-6 * torch.eye(S.size(-1), dtype=S.dtype, device=S.device))
+        eps = torch.randn_like(mean)
+        z = mean + (L @ eps.unsqueeze(-1)).squeeze(-1)
+        z[info != 0] = float("nan")
+        return z.float()
 
     @torch.no_grad()
     def mean_next(self, state):

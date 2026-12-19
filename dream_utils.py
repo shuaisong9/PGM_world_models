@@ -87,6 +87,36 @@ class RewardHead(nn.Module):
         return self.r_neg + torch.sigmoid(self.logit(feat, z, z_next)) * (self.r_pos - self.r_neg)
 
 
+def _map_state(fn, state):
+    if torch.is_tensor(state):
+        return fn(state)
+    if isinstance(state, (tuple, list)):
+        return type(state)(_map_state(fn, x) for x in state)
+    return state
+
+
+def _rows_finite(state, B):
+    ok = torch.ones(B, dtype=torch.bool)
+    def chk(x):
+        nonlocal ok
+        if x.is_floating_point() and x.dim() >= 1 and x.size(0) == B:
+            ok = ok.to(x.device) & torch.isfinite(x.reshape(B, -1)).all(1)
+        return x
+    _map_state(chk, state)
+    return ok
+
+
+def _reset_rows(state, init, rows):
+    """Replace the batch rows `rows` (bool, B) of every batch-first tensor in `state` by those of `init`."""
+    if torch.is_tensor(state):
+        if state.dim() >= 1 and state.size(0) == rows.numel() and state.shape == init.shape:
+            return torch.where(rows.view(-1, *[1] * (state.dim() - 1)), init, state)
+        return state
+    if isinstance(state, (tuple, list)):
+        return type(state)(_reset_rows(s_, i_, rows) for s_, i_ in zip(state, init))
+    return state
+
+
 class DreamEnv:
     """Batched dream. Episodes start from real first frames of training rollouts.
 
@@ -98,6 +128,7 @@ class DreamEnv:
     def __init__(self, memory, reward_head, vae, data_dir, device, tau=1.0, n_start_files=200,
                  seed=0):
         self.M, self.R, self.device, self.tau = memory, reward_head, device, tau
+        self.n_broken, self.n_episodes = 0, 0          # dreams cut short by a numerical blow-up of the model
         files = rollout_files(data_dir, train=True)
         rng = np.random.default_rng(seed)
         files = [files[i] for i in rng.permutation(len(files))[:n_start_files]]
@@ -121,6 +152,8 @@ class DreamEnv:
         if self.ensemble:                                          # one member per dream (PETS)
             member = torch.arange(B, device=self.device) % len(self.M.members)
         ret = torch.zeros(B, device=self.device)
+        broken = torch.zeros(B, dtype=torch.bool, device=self.device)
+        init = None
         for _ in range(time_limit):
             inp = torch.cat([z, state[0].float()], -1)
             a = clip_actions(torch.einsum("bad,bd->ba", Wb, inp) + bb)
@@ -130,8 +163,18 @@ class DreamEnv:
             else:
                 zs = torch.stack([m.sample_next(s, self.tau) for m, s in zip(self.M.members, state[1])])
                 z_next = zs[member, torch.arange(B, device=self.device)].float()
-            ret = ret + self.R.expected_reward(state[0].float(), z, z_next)
+            # numerical blow-up of the model's state (seen with the KVAE under unstable regimes): the dream of
+            # that episode is over; it keeps paying the per-frame -0.1 (no tiles), so breaking the model never pays
+            bad = ~(_rows_finite(state, B).to(self.device) & torch.isfinite(z_next).all(-1)) & ~broken
+            if bad.any():
+                broken |= bad
+                init = init if init is not None else self.M.initial_state(B, self.device)
+                state = _reset_rows(state, init, broken)
+                z_next = torch.where(broken[:, None], self.start_z[start_idx], z_next)
+            r = self.R.expected_reward(state[0].float(), z, z_next)
+            ret = ret + torch.where(broken, self.R.r_neg.expand_as(r), r)
             z = z_next
+        self.n_broken += int(broken.sum()); self.n_episodes += B
         return ret.view(P, n_episodes)
 
 
