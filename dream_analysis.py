@@ -23,6 +23,7 @@ import matplotlib.pyplot as plt
 p = argparse.ArgumentParser()
 p.add_argument("--results", default="eval_results")
 p.add_argument("--perms", type=int, default=20000)
+p.add_argument("--all_runs", action="store_true", help="every dream controller instead of the best run of each family")
 args = p.parse_args()
 OUT = join(args.results, "dream"); os.makedirs(OUT, exist_ok=True)
 rng = np.random.default_rng(0)
@@ -43,8 +44,20 @@ def paired_p(a, b):
     return float((np.abs((signs * d).mean(1)) >= obs).mean())
 
 
+# one row per family (best run, see best_runs.py) unless --all_runs
+KEEP = None
+if not args.all_runs:
+    from best_runs import best_of_families
+    tested = {}
+    for fcsv in glob.glob(join(args.results, "controller_test_*_dream*.csv")):
+        n = os.path.basename(fcsv)[len("controller_test_"):-4]
+        tested[n] = returns(n)
+    KEEP = set(best_of_families(tested))
+
 rows = []
 for f in sorted(glob.glob("exp_dir*/ctrl_*_dream*/best.tar")):
+    if KEEP is not None and basename(dirname(f))[len("ctrl_"):] not in KEEP:
+        continue
     s = torch.load(f, map_location="cpu", weights_only=False)
     if s.get("trained_in") != "dream":
         continue

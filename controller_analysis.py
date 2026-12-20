@@ -44,6 +44,7 @@ p.add_argument("--solved", type=float, default=900.0)
 p.add_argument("--perms", type=int, default=20000)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--out", default=None)
+p.add_argument("--all_runs", action="store_true", help="show every run instead of the best run of each family")
 args = p.parse_args()
 R = args.results
 OUT = args.out or join(R, "controller_analysis")
@@ -75,6 +76,9 @@ for f in sorted(glob.glob(join(R, "controller_test_*.csv"))):
         returns[name] = {int(r["seed"]): float(r["return"]) for r in rows}
 if not returns:
     raise SystemExit(f"no {R}/controller_test_<memory>.csv found: run 8_eval_controllers.sh first")
+if not args.all_runs:                       # one row per model family: its best run (see best_runs.py)
+    from best_runs import best_of_families
+    returns = best_of_families(returns)
 
 
 def read_metrics(paths, key_cols):

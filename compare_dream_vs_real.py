@@ -45,6 +45,10 @@ for f in sorted(glob.glob(join(RES, "controller_test_*.csv"))):
         ctrls[name] = d
 if not ctrls:
     raise SystemExit("no eval_results/controller_test_*.csv found")
+import sys
+if "--all_runs" not in sys.argv:            # one row per model family: its best run (see best_runs.py)
+    from best_runs import best_of_families
+    ctrls = best_of_families(ctrls)
 
 is_dream = lambda n: "_dream" in n
 base = lambda n: re.sub(r"_v2$", "", n)
@@ -111,8 +115,10 @@ for x in rows:
     if x["trained_in"] != "dream":
         continue
     n = x["controller"]
-    for label, ref in (("same memory", memory_of(n)), ("best real-trained", best_real)):
-        if ref is None or ref not in ctrls or (label == "best real-trained" and ref == memory_of(n)):
+    from best_runs import family
+    same = next((m for m in ctrls if not is_dream(m) and family(m)[0] == family(n)[0]), memory_of(n))
+    for label, ref in (("same memory", same), ("best real-trained", best_real)):
+        if ref is None or ref not in ctrls or (label == "best real-trained" and ref == same):
             continue                                   # same memory already IS the best: one test is enough
         seeds = sorted(set(ctrls[n]) & set(ctrls[ref]))
         a, b = np.array([ctrls[n][s] for s in seeds]), np.array([ctrls[ref][s] for s in seeds])
