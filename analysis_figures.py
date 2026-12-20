@@ -1,0 +1,235 @@
+""" Three controller comparisons, using the best version of each model type (highest mean on the 100 test tracks).
+
+  1. real-game controllers, state-space memories:    original vs latent RSSM vs pixel RSSM vs KVAE
+  2. dream-trained vs real-trained, same memories:   original, latent RSSM, pixel RSSM, KVAE
+  3. real-game controllers, MDN / diffusion memories: original, LSTM/SSM x MDN/diffusion, and their 5-model ensembles
+
+Reads  eval_results/controller_test_<name>.csv   (seed, return; written by eval_controllers.py)
+Writes eval_results/comparisons/fig_comp{1,2,3}_*.png, comp{1,2,3}_*.csv (means, CIs) and *_tests.csv (paired tests)
+
+    python three_comparisons.py
+
+Statistics: 95% CI of the mean by bootstrap (10 000 resamples); pairs of controllers by a two-sided sign-flip
+permutation test on the per-track differences (same 100 tracks), Holm-corrected within each comparison.
+"""
+import csv
+import glob
+import itertools
+import os
+import re
+from os.path import basename, join
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from best_runs import family
+
+IN = "eval_results"
+OUT = join(IN, "comparisons")
+os.makedirs(OUT, exist_ok=True)
+RNG = np.random.default_rng(0)
+REAL, DREAM = "#257de0", "#ef6c2f"           # trained in the real game / in the dream
+TEXT, MUTED, GRID = "#222222", "#6b6b6b", "#e6e6e6"
+
+NICE = {"original": "original (MDN-RNN)", "rssm": "latent RSSM", "pixel_rssm": "pixel RSSM", "kvae_joint_k8_long": "KVAE",
+        "lstm_mdrnn": "LSTM-MDN", "lstm_diffusion": "LSTM-diffusion", "ssm_mdrnn": "SSM-MDN", "ssm_diffusion": "SSM-diffusion",
+        "ensemble5_lstm_mdrnn": "ensemble LSTM-MDN", "ensemble5_lstm_diffusion": "ensemble LSTM-diffusion",
+        "ensemble5_ssm_mdrnn": "ensemble SSM-MDN", "ensemble5_ssm_diffusion": "ensemble SSM-diffusion"}
+COMP1 = ["original", "rssm", "pixel_rssm", "kvae_joint_k8_long"]
+COMP3 = ["original", "lstm_mdrnn", "lstm_diffusion", "ssm_mdrnn", "ssm_diffusion",
+         "ensemble5_lstm_mdrnn", "ensemble5_lstm_diffusion", "ensemble5_ssm_mdrnn", "ensemble5_ssm_diffusion"]
+
+
+# ---------------------------------------------------------------- data
+def read_all():
+    runs = {}
+    for p in glob.glob(join(IN, "controller_test_*.csv")):
+        name = re.sub(r"^controller_test_|\.csv$", "", basename(p))
+        with open(p) as f:
+            r = {int(row["seed"]): float(row["return"]) for row in csv.DictReader(f)}
+        if len(r) >= 10:
+            runs[name] = r
+    return runs
+
+
+def best(runs, names):
+    """best run among names: highest mean; ties (same mean to the nearest point) -> no-cap rerun, then longer memory."""
+    return max(names, key=lambda n: (round(float(np.mean(list(runs[n].values())))), n.endswith("_nocap"), "_long" in n))
+
+
+def pick(runs, memory, dream):
+    names = [n for n in runs if family(n)[0] == memory and (family(n)[1] != "real") == dream]
+    return best(runs, names) if names else None
+
+
+# ---------------------------------------------------------------- statistics
+def boot_ci(x, n=10000):
+    m = RNG.choice(x, size=(n, len(x))).mean(1)
+    return np.percentile(m, [2.5, 97.5])
+
+
+def paired(a, b, n=20000):
+    seeds = sorted(set(a) & set(b))
+    d = np.array([a[s] - b[s] for s in seeds])
+    obs = abs(d.mean())
+    flips = RNG.choice([-1.0, 1.0], size=(n, len(d)))
+    p = (1 + np.sum(np.abs((flips * d).mean(1)) >= obs - 1e-12)) / (n + 1)
+    return d.mean(), p, len(d)
+
+
+def holm(ps):
+    order = np.argsort(ps)
+    adj, run = np.empty(len(ps)), 0.0
+    for k, i in enumerate(order):
+        run = max(run, min(1.0, (len(ps) - k) * ps[i]))
+        adj[i] = run
+    return adj
+
+
+def summarise(runs, items):
+    """items: list of (label, run name, condition). Returns rows sorted as given."""
+    rows = []
+    for label, name, cond in items:
+        x = np.array(list(runs[name].values()))
+        lo, hi = boot_ci(x)
+        rows.append(dict(model=label, run=name, trained_in=cond, n=len(x), mean=x.mean(), ci_low=lo, ci_high=hi,
+                         median=np.median(x), solved=np.mean(x >= 900)))
+    return rows
+
+
+def tests(runs, pairs):
+    """pairs: list of (label a, run a, label b, run b)."""
+    raw = [(la, lb) + paired(runs[a], runs[b]) for la, a, lb, b in pairs]
+    if not raw:
+        return []
+    adj = holm(np.array([r[3] for r in raw]))
+    return [dict(a=la, b=lb, diff=d, p=p, p_holm=ph, n_tracks=n) for (la, lb, d, p, n), ph in zip(raw, adj)]
+
+
+def write(rows, path):
+    if not rows:
+        return
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for r in rows)
+
+
+def stars(p):
+    return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "n.s."
+
+
+def show_tests(title, ts):
+    print(f"\n{title} (paired permutation test, Holm-corrected within this comparison)")
+    for t in sorted(ts, key=lambda t: -abs(t["diff"])):
+        print(f"  {t['a']:<26} - {t['b']:<26} = {t['diff']:+7.1f}   p_holm = {t['p_holm']:.4f} {stars(t['p_holm'])}")
+
+
+# ---------------------------------------------------------------- plotting
+def axes_style(ax):
+    for s in ("top", "right", "left"):
+        ax.spines[s].set_visible(False)
+    ax.spines["bottom"].set_color("#999999")
+    ax.tick_params(axis="x", colors=MUTED, length=0)
+    ax.tick_params(axis="y", labelcolor=TEXT, length=0)
+    ax.grid(axis="x", color=GRID, lw=0.8); ax.set_axisbelow(True)
+    ax.axvline(900, ls=":", color="#555555", lw=1)
+    ax.axvline(-100, ls=":", color="#bbbbbb", lw=1)
+
+
+def strip(ax, y, x, color, hollow=False):
+    jit = RNG.uniform(-0.18, 0.18, len(x))
+    ax.scatter(x, y + jit, s=10, color=color, alpha=0.3, lw=0, zorder=2)
+    lo, hi = boot_ci(x)
+    ax.plot([lo, hi], [y, y], color=color, lw=3, solid_capstyle="round", zorder=3)
+    ax.scatter([x.mean()], [y], s=70, zorder=4, color="white" if hollow else color, edgecolor=color if hollow else "white",
+               linewidth=2 if hollow else 1.5)
+
+
+def fig_ranked(runs, rows, path, title, hollow_if=lambda r: False):
+    rows = sorted(rows, key=lambda r: -r["mean"])
+    fig, ax = plt.subplots(figsize=(8.5, 0.62 * len(rows) + 1.6))
+    for i, r in enumerate(rows):
+        strip(ax, i, np.array(list(runs[r["run"]].values())), REAL, hollow_if(r))
+        ax.text(1.01, i, f"{r['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=10, color=TEXT)
+    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" for r in rows], fontsize=10, color=TEXT)
+    for i, r in enumerate(rows):
+        ax.text(-0.01, i + 0.22, r["run"], transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=7.5, color=MUTED)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    axes_style(ax)
+    ax.set_xlabel("return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)", color=MUTED, fontsize=9)
+    ax.set_title(title, loc="left", fontsize=12, color=TEXT)
+    fig.tight_layout(); fig.savefig(path, dpi=160); plt.close(fig)
+
+
+# ---------------------------------------------------------------- main
+runs = read_all()
+print(f"{len(runs)} tested controllers in {IN}/")
+
+# 1. real-game controllers, original vs state-space memories
+items = [(NICE[m], pick(runs, m, False), "real") for m in COMP1]
+missing = [m for (m, (_, r, _)) in zip(COMP1, items) if r is None]
+items = [it for it in items if it[1]]
+rows1 = summarise(runs, items)
+t1 = tests(runs, [(a[0], a[1], b[0], b[1]) for a, b in itertools.combinations(items, 2)])
+write(rows1, join(OUT, "comp1_state_space.csv")); write(t1, join(OUT, "comp1_state_space_tests.csv"))
+fig_ranked(runs, rows1, join(OUT, "fig_comp1_state_space.png"), "Real-game controllers: original vs state-space memories")
+print("\n1. real game, state-space memories" + (f"  (no test file for: {missing})" if missing else ""))
+for r in sorted(rows1, key=lambda r: -r["mean"]):
+    print(f"  {r['model']:<22} {r['run']:<32} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]  solved {r['solved']:.0%}")
+show_tests("1. pairs", t1)
+
+# 2. dream vs real, per memory
+rows2, pairs2 = [], []
+for m in COMP1:
+    r_real, r_dream = pick(runs, m, False), pick(runs, m, True)
+    if r_real and r_dream:
+        rows2 += summarise(runs, [(NICE[m], r_real, "real"), (NICE[m], r_dream, "dream")])
+        pairs2.append((NICE[m] + " real", r_real, NICE[m] + " dream", r_dream))
+t2 = tests(runs, pairs2)
+write(rows2, join(OUT, "comp2_dream_vs_real.csv")); write(t2, join(OUT, "comp2_dream_vs_real_tests.csv"))
+if rows2:
+    mems = list(dict.fromkeys(r["model"] for r in rows2))
+    fig, ax = plt.subplots(figsize=(8.5, 1.15 * len(mems) + 1.8))
+    for i, m in enumerate(mems):
+        rr = {r["trained_in"]: r for r in rows2 if r["model"] == m}
+        for cond, col, dy in (("real", REAL, -0.17), ("dream", DREAM, 0.17)):
+            strip(ax, i + dy, np.array(list(runs[rr[cond]["run"]].values())), col)
+        t = next(t for t in t2 if t["a"].startswith(m + " "))
+        ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}",
+                transform=ax.get_yaxis_transform(), va="center", fontsize=9, color=TEXT)
+        ax.text(-0.01, i + 0.36, f"{rr['real']['run']} / {rr['dream']['run']}", transform=ax.get_yaxis_transform(),
+                ha="right", va="center", fontsize=7, color=MUTED)
+    ax.set_yticks(range(len(mems)), mems, fontsize=10, color=TEXT)
+    ax.set_ylim(len(mems) - 0.4, -0.6)
+    axes_style(ax)
+    ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
+    ax.scatter([], [], color=DREAM, s=50, label="trained in the dream")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, frameon=False, fontsize=9)
+    ax.set_xlabel("return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)", color=MUTED, fontsize=9)
+    ax.set_title("Same memory, controller trained in the real game vs in its dream", loc="left", fontsize=12, color=TEXT)
+    fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
+print("\n2. dream vs real")
+for r in rows2:
+    print(f"  {r['model']:<22} {r['trained_in']:<6} {r['run']:<32} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]")
+show_tests("2. real - dream", t2)
+
+# 3. real-game controllers, MDN / diffusion memories and ensembles
+items = [(NICE[m], pick(runs, m, False), "real") for m in COMP3]
+items = [it for it in items if it[1]]
+rows3 = summarise(runs, items)
+t3 = tests(runs, [(a[0], a[1], b[0], b[1]) for a, b in itertools.combinations(items, 2)])
+write(rows3, join(OUT, "comp3_memories.csv")); write(t3, join(OUT, "comp3_memories_tests.csv"))
+fig_ranked(runs, rows3, join(OUT, "fig_comp3_memories.png"),
+           "Real-game controllers: MDN and diffusion memories (hollow = 5-model ensemble)",
+           hollow_if=lambda r: r["model"].startswith("ensemble"))
+print("\n3. real game, MDN / diffusion memories")
+for r in sorted(rows3, key=lambda r: -r["mean"]):
+    print(f"  {r['model']:<26} {r['run']:<28} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]  solved {r['solved']:.0%}")
+ens = [t for t in t3 if t["a"].startswith("ensemble ") != t["b"].startswith("ensemble ")
+       and t["a"].replace("ensemble ", "") == t["b"].replace("ensemble ", "")]
+show_tests("3. ensemble vs single model (from the full set of pairs)", ens)
+print(f"\n   {sum(t['p_holm'] < 0.05 for t in t3)} of {len(t3)} pairs differ (all pairs in {OUT}/comp3_memories_tests.csv)")
+print(f"\nfigures and tables in {OUT}/")
