@@ -62,7 +62,7 @@ class MemoryRolloutGenerator(object):
 
         # load controller if it was previously saved
         if exists(ctrl_file):
-            ctrl_state = torch.load(ctrl_file, map_location={'cuda:0': str(device)})
+            ctrl_state = torch.load(ctrl_file, map_location={'cuda:0': str(device)}, weights_only=False)  # CHANGED: own checkpoints contain numpy scalars
             print("Loading Controller with reward {}".format(
                 ctrl_state['reward']))
             self.controller.load_state_dict(ctrl_state['state_dict'])
@@ -89,6 +89,15 @@ class MemoryRolloutGenerator(object):
         _, latent_mu, _ = self.vae(obs)
         action = self.controller(latent_mu, hidden[0])
         next_hidden = self.mdrnn.step(action, latent_mu, hidden)    # CHANGED
+        # CHANGED: a memory whose state blows up numerically (seen with the KVAE under some controllers) would send
+        # NaN actions to the game and crash it; instead the car coasts for that step and the memory is restarted
+        if not torch.isfinite(action).all() or not all(torch.isfinite(t).all() for t in next_hidden
+                                                       if torch.is_tensor(t) and t.is_floating_point()):
+            self.n_memory_resets = getattr(self, 'n_memory_resets', 0) + 1
+            if self.n_memory_resets == 1:
+                print("warning: memory state not finite, restarting the memory (counted in n_memory_resets)")
+            action = torch.nan_to_num(action, nan=0.0, posinf=0.0, neginf=0.0)
+            next_hidden = self.mdrnn.initial_state(1, self.device)
         return action.squeeze().cpu().numpy(), next_hidden
 
     def rollout(self, params, render=False):

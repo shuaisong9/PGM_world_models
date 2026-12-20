@@ -78,6 +78,7 @@ row = dict(memory=CTRL, episodes=len(r), mean=round(r.mean(), 1),
            ci95_low=round(r.mean() - 1.96 * r.std(ddof=1) / np.sqrt(len(r)), 1),
            ci95_high=round(r.mean() + 1.96 * r.std(ddof=1) / np.sqrt(len(r)), 1),
            median=round(float(np.median(r)), 1), frac_ge_900=round((r >= 900).mean(), 3),
+           memory_resets=getattr(gen, "n_memory_resets", 0),
            train_best=round(train_reward, 1), train_epoch=train_epoch,
            optimism=round(train_reward - r.mean(), 1), seed0=args.seed0)
 
