@@ -232,12 +232,14 @@ if rows2:
         if jh is not None:
             ax.plot([rr["dream"]["mean"], jh], [i + 0.17, i + 0.17], ls=":", color=INDREAM, lw=1.5, zorder=1)
             ax.scatter([jh], [i + 0.17], marker="D", s=60, color=INDREAM, edgecolor="white", linewidth=1, zorder=5)
-            ax.text(jh, i + 0.17 + 0.2, f"{jh:.0f}", ha="center", va="top", fontsize=8.5, color=INDREAM)
+            ax.text(jh + 18, i + 0.17, f"{jh:.0f}", ha="left", va="center", fontsize=8.5, color=INDREAM)
         t = next(t for t in t2 if t["a"].startswith(m + " "))
         ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}"
                 + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
                 transform=ax.get_yaxis_transform(), va="center", fontsize=9, color=TEXT)
     ax.set_yticks(range(len(mems)), [m.replace("original ", "original\n") for m in mems], fontsize=10, color=TEXT)
+    for k in range(len(mems) - 1):                     # separators between models
+        ax.axhline(k + 0.5, color="#c8c8c8", lw=0.8, zorder=0)
     ax.set_ylim(len(mems) - 0.4, -0.6)
     axes_style(ax)
     ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
@@ -245,7 +247,7 @@ if rows2:
     ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False, fontsize=9)
     ax.set_xlabel("Return in the CarRacing game (blue, orange: real game, green: inside the dream)", color=MUTED, fontsize=9)
-    ax.set_title("Controller trained in the real game vs in its dream", loc="left", fontsize=12, color=TEXT)
+    ax.set_title("Controller trained in the real game vs in its dream", loc="center", fontsize=12, color=TEXT)
     fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
 print("\n2. dream vs real")
 for r in rows2:
