@@ -217,13 +217,13 @@ rows2, pairs2 = [], []
 for m in COMP1:
     r_real, r_dream = pick(runs, m, False), pick(runs, m, True)
     if r_real and r_dream:
-        rows2 += summarise(runs, [(NICE[m], r_real, "real"), (NICE[m], r_dream, "dream")])
-        pairs2.append((NICE[m] + " real", r_real, NICE[m] + " dream", r_dream))
+        rows2 += summarise(runs, [(COMP1_LABELS[m], r_real, "real"), (COMP1_LABELS[m], r_dream, "dream")])
+        pairs2.append((COMP1_LABELS[m] + " real", r_real, COMP1_LABELS[m] + " dream", r_dream))
 t2 = tests(runs, pairs2)
 write(rows2, join(OUT, "comp2_dream_vs_real.csv")); write(t2, join(OUT, "comp2_dream_vs_real_tests.csv"))
 if rows2:
     mems = list(dict.fromkeys(r["model"] for r in rows2))
-    fig, ax = plt.subplots(figsize=(8.5, 1.15 * len(mems) + 1.8))
+    fig, ax = plt.subplots(figsize=(8.5, 0.82 * len(mems) + 1.5))
     for i, m in enumerate(mems):
         rr = {r["trained_in"]: r for r in rows2 if r["model"] == m}
         for cond, col, dy in (("real", REAL, -0.17), ("dream", DREAM, 0.17)):
@@ -237,17 +237,15 @@ if rows2:
         ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}"
                 + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
                 transform=ax.get_yaxis_transform(), va="center", fontsize=9, color=TEXT)
-        ax.text(-0.01, i + 0.36, f"{rr['real']['run']} / {rr['dream']['run']}", transform=ax.get_yaxis_transform(),
-                ha="right", va="center", fontsize=7, color=MUTED)
-    ax.set_yticks(range(len(mems)), mems, fontsize=10, color=TEXT)
+    ax.set_yticks(range(len(mems)), [m.replace("original ", "original\n") for m in mems], fontsize=10, color=TEXT)
     ax.set_ylim(len(mems) - 0.4, -0.6)
     axes_style(ax)
     ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
     ax.scatter([], [], color=DREAM, s=50, label="trained in the dream")
-    ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream ($\\hat J$)")
+    ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False, fontsize=9)
-    ax.set_xlabel("return (blue, orange: real game, 100 tracks, mean and 95% CI; green: inside the dream, 100 dreams)", color=MUTED, fontsize=9)
-    ax.set_title("Same memory, controller trained in the real game vs in its dream", loc="left", fontsize=12, color=TEXT)
+    ax.set_xlabel("Return in the CarRacing game (blue, orange: real game, green: inside the dream)", color=MUTED, fontsize=9)
+    ax.set_title("Controller trained in the real game vs in its dream", loc="left", fontsize=12, color=TEXT)
     fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
 print("\n2. dream vs real")
 for r in rows2:
