@@ -11,7 +11,7 @@ name contains "_dream" (written by 11_eval_dream.sh), otherwise "real-trained" (
                                                (b) the best real-trained controller
    eval_results/dream/fig_dream_vs_real.png   every track as a dot, mean and 95% CI, sorted
 """
-from best_runs import label
+from best_runs import label as short_label
 import csv
 import glob
 import os
@@ -160,7 +160,7 @@ for axm, (k, title) in zip(axes[1:], mets):
     present = [v for v in vals if v is not None]
     pad = 0.15 * (max(present) - min(present) + 1e-9)
     axm.set_xlim(min(present) - pad, max(present) + pad)
-ax.set_yticks(range(len(rows)), [label(x["controller"]) for x in rows], fontsize=8, color=TEXT)
+ax.set_yticks(range(len(rows)), [short_label(x["controller"]) for x in rows], fontsize=8, color=TEXT)
 ax.set_ylim(len(rows) - 0.5, -1.3)                 # room at the top for the reference labels
 ax.axvline(900, ls=(0, (2, 3)), color=TEXT2, lw=1, zorder=1)
 ax.text(900, -0.95, "solved (900)", fontsize=7, color=TEXT2, ha="center")

@@ -8,7 +8,7 @@ Reads, for every dream controller found:
 
     python dream_analysis.py         -> eval_results/dream/{dream_summary.csv, fig_dream_gap.png}
 """
-from best_runs import label
+from best_runs import label as short_label
 import argparse
 import csv
 import glob
@@ -77,7 +77,11 @@ for f in sorted(glob.glob("exp_dir*/ctrl_*_dream*/best.tar")):
     r = np.array(list(R.values()))
     row.update(real_mean=round(float(r.mean()), 1), real_sem=round(float(r.std(ddof=1) / np.sqrt(len(r))), 1),
                real_frac_ge_900=round(float((r >= 900).mean()), 3), gap=round(float(s["dream_return"] - r.mean()), 1))
-    Rr = returns(memory)                     # real-trained controller, same memory, same seeds
+    # real-trained reference, same seeds: the chosen real-game controller of the same model type
+    # (latent RSSM -> rssm_long, pixel RSSM -> pixel_init, as in analysis_figures.py), else the same memory
+    ref = {"rssm": "rssm_long", "rssm_long": "rssm_long", "pixel_scratch": "pixel_init", "pixel_init": "pixel_init"}.get(memory, memory)
+    row["real_trained_ref"] = ref
+    Rr = returns(ref)
     if Rr is not None:
         seeds = sorted(set(R) & set(Rr))
         a, b = np.array([R[k] for k in seeds]), np.array([Rr[k] for k in seeds])
@@ -106,8 +110,8 @@ if done:
         if "real_trained_mean" in r:
             ax.scatter(r["real_trained_mean"], i, marker="^", color="#1f9e4a", s=90, zorder=3,
                        edgecolor="white", linewidth=1,
-                       label="real-trained, same memory" if not any("real_trained_mean" in q for q in done[:i]) else None)
-    ax.set_yticks(range(len(done)), [label(r["controller"]) for r in done])
+                       label="real-trained, same model type" if not any("real_trained_mean" in q for q in done[:i]) else None)
+    ax.set_yticks(range(len(done)), [short_label(r["controller"]) for r in done])
     ax.set_xlabel("return (100 episodes)"); ax.axvline(900, ls=":", color="#999999")
     ax.set_title("Dream-to-reality gap"); ax.legend(loc="lower right", fontsize=8, frameon=False)
     ax.invert_yaxis(); fig.tight_layout(); fig.savefig(join(OUT, "fig_dream_gap.png"), dpi=160)
