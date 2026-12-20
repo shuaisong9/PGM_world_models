@@ -8,7 +8,7 @@
 Reads  eval_results/controller_test_<name>.csv   (seed, return; written by eval_controllers.py)
 Writes eval_results/comparisons/fig_comp{1,2,3}_*.png, comp{1,2,3}_*.csv (means, CIs) and *_tests.csv (paired tests)
 
-    python three_comparisons.py
+    python analysis_figures.py
 
 Statistics: 95% CI of the mean by bootstrap (10 000 resamples); pairs of controllers by a two-sided sign-flip
 permutation test on the per-track differences (same 100 tracks), Holm-corrected within each comparison.
@@ -236,7 +236,7 @@ rows3 = summarise(runs, items)
 t3 = tests(runs, [(a[0], a[1], b[0], b[1]) for a, b in itertools.combinations(items, 2)])
 write(rows3, join(OUT, "comp3_memories.csv")); write(t3, join(OUT, "comp3_memories_tests.csv"))
 fig_ranked(runs, rows3, join(OUT, "fig_comp3_memories.png"),
-           "Real-game controllers: MDN and diffusion memories (hollow = 5-model ensemble)",
+           "Real-game controllers: MDN and diffusion memories\n(filled = single model, hollow = 5-model ensemble)",
            hollow_if=lambda r: r["model"].startswith("ensemble"))
 print("\n3. real game, MDN / diffusion memories")
 for r in sorted(rows3, key=lambda r: -r["mean"]):
