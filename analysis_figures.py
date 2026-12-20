@@ -1,4 +1,5 @@
-""" Three controller comparisons, using the best version of each model type (highest mean on the 100 test tracks).
+""" Three controller comparisons. Latent RSSM: rssm_long (real game) and the short rssm (dream); pixel RSSM: pixel_init
+(real game) and pixel_scratch (dream), see FIXED. Every other model type: its best version (highest mean on the 100 test tracks).
 
   1. real-game controllers, state-space memories:    original vs latent RSSM vs pixel RSSM vs KVAE
   2. dream-trained vs real-trained, same memories:   original, latent RSSM, pixel RSSM, KVAE
@@ -59,7 +60,19 @@ def best(runs, names):
     return max(names, key=lambda n: (round(float(np.mean(list(runs[n].values())))), n.endswith("_nocap"), "_long" in n))
 
 
+# fixed choices (memory family, trained in the dream?) -> run; every other model type uses its best version
+FIXED = {("pixel_rssm", False): "pixel_init",              # pixel RSSM, real game
+         ("rssm", False): "rssm_long",                     # latent RSSM, real game
+         ("pixel_rssm", True): "pixel_scratch_dream_nocap",  # pixel RSSM, dream
+         ("rssm", True): "rssm_dream_nocap"}               # latent RSSM (short), dream
+
+
 def pick(runs, memory, dream):
+    fixed = FIXED.get((memory, dream))
+    if fixed:
+        if fixed in runs:
+            return fixed
+        print(f"warning: {fixed} has no test file, using the best {memory} {'dream' if dream else 'real'} run instead")
     names = [n for n in runs if family(n)[0] == memory and (family(n)[1] != "real") == dream]
     return best(runs, names) if names else None
 
