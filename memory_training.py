@@ -12,6 +12,7 @@ Checkpoints go to <logdir>/memory/<run_name>/, never to <logdir>/mdrnn/.
 This file does not modify or import trainmdrnn.py.
 """
 import argparse
+import json
 from os import makedirs
 from os.path import join, exists
 
@@ -27,6 +28,7 @@ from utils.misc import ASIZE, LSIZE, RSIZE, RED_SIZE, SIZE
 from utils.learning import EarlyStopping
 from utils.learning import ReduceLROnPlateau
 from data.loaders import RolloutSequenceDataset
+from data.latent_cache import LatentSequenceDataset
 from models.vae import VAE
 
 BSIZE = 16
@@ -59,6 +61,8 @@ def common_parser(description):
                         help="total gradient steps (overrides --epochs); same budget for every memory model")
     parser.add_argument('--buffer_size', type=int, default=1000,
                         help="files per buffer; >= #train files makes one epoch one full pass")
+    parser.add_argument('--latent_cache', type=str, default='',
+                        help="dir from data.latent_cache: train on cached VAE posteriors instead of frames")
     return parser
 
 
@@ -107,14 +111,21 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
 
     # ---- data ------------------------------------------------------------------
     transform = transforms.Lambda(lambda x: np.transpose(x, (0, 3, 1, 2)) / 255)
+
+    def dataset(split):
+        if args.latent_cache:
+            return LatentSequenceDataset(args.latent_cache, SEQ_LEN, buffer_size=args.buffer_size, split=split)
+        return RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split=split)
+
+    if args.latent_cache:
+        with open(join(args.latent_cache, 'meta.json')) as fh:
+            meta = json.load(fh)
+        assert (meta['epoch'], meta['precision']) == (state['epoch'], float(state['precision'])), \
+            f"latent cache was built with another VAE: {meta}"
     # "test" in this file is the validation split (selection and LR schedule never see test)
-    train_loader = DataLoader(
-        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split="train"),
-        batch_size=BSIZE, num_workers=args.num_workers, shuffle=True, drop_last=True,
-        generator=torch.Generator().manual_seed(args.seed))
-    test_loader = DataLoader(
-        RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split="val"),
-        batch_size=BSIZE, num_workers=args.num_workers, drop_last=True)
+    train_loader = DataLoader(dataset("train"), batch_size=BSIZE, num_workers=args.num_workers, shuffle=True,
+                              drop_last=True, generator=torch.Generator().manual_seed(args.seed))
+    test_loader = DataLoader(dataset("val"), batch_size=BSIZE, num_workers=args.num_workers, drop_last=True)
 
     epochs = args.epochs
     if args.data_fraction < 1.0:
@@ -141,8 +152,15 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
 
     def to_latent(obs, next_obs, sample=True):
         """(B, S, 3, SIZE, SIZE) x2 -> (S, B, LSIZE) x2, time-major.
-        sample=True draws z from q(z|x) like the original; False uses the mean."""
+        sample=True draws z from q(z|x) like the original; False uses the mean.
+        With --latent_cache the inputs are (B, S, 2 * LSIZE) posterior stats [mu, logsigma]."""
         with torch.no_grad():
+            if args.latent_cache:
+                outs = []
+                for x in (obs, next_obs):
+                    mu, logsigma = x.transpose(0, 1).chunk(2, dim=-1)
+                    outs.append(mu + logsigma.exp() * torch.randn_like(mu) if sample else mu.contiguous())
+                return outs
             B, S = obs.shape[:2]
             outs = []
             for x in (obs, next_obs):
