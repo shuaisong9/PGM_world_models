@@ -3,7 +3,7 @@
 
   1. real-game controllers, state-space memories:    original vs latent RSSM vs pixel RSSM vs KVAE
   2. dream-trained vs real-trained, same memories:   original, latent RSSM, pixel RSSM, KVAE
-  3. real-game controllers, MDN / diffusion memories: original, LSTM/SSM x MDN/diffusion, and their 5-model ensembles
+  3. real-game controllers, memories in the original structure: MDN-LSTM (original), Diffusion-LSTM, ensemble MDN-LSTM, MDN-SSM
 
 Reads  eval_results/controller_test_<name>.csv   (seed, return; written by eval_controllers.py)
 Writes eval_results/comparisons/fig_comp{1,2,3}_*.png, comp{1,2,3}_*.csv (means, CIs) and *_tests.csv (paired tests)
@@ -32,6 +32,18 @@ OUT = join(IN, "comparisons")
 os.makedirs(OUT, exist_ok=True)
 RNG = np.random.default_rng(0)
 REAL, DREAM = "#257de0", "#ef6c2f"           # trained in the real game / in the dream
+INDREAM = "#1f9e4a"                          # the dream controller's score inside its own dream (J_hat)
+
+
+def dream_score(name):
+    """J_hat saved with a dream controller: its mean return on 100 fixed dream starts at the best evaluation."""
+    try:
+        import torch
+        f = sorted(glob.glob(join("exp_dir*", f"ctrl_{name}", "best.tar")))
+        return float(torch.load(f[0], map_location="cpu", weights_only=False)["dream_return"]) if f else None
+    except Exception as e:
+        print(f"no dream score for {name}: {e}")
+        return None
 TEXT, MUTED, GRID = "#222222", "#6b6b6b", "#e6e6e6"
 
 NICE = {"original": "original (MDN-RNN)", "rssm": "latent RSSM", "pixel_rssm": "pixel RSSM", "kvae_joint_k8_long": "KVAE",
@@ -39,8 +51,10 @@ NICE = {"original": "original (MDN-RNN)", "rssm": "latent RSSM", "pixel_rssm": "
         "ensemble5_lstm_mdrnn": "ensemble LSTM-MDN", "ensemble5_lstm_diffusion": "ensemble LSTM-diffusion",
         "ensemble5_ssm_mdrnn": "ensemble SSM-MDN", "ensemble5_ssm_diffusion": "ensemble SSM-diffusion"}
 COMP1 = ["original", "rssm", "pixel_rssm", "kvae_joint_k8_long"]
-COMP3 = ["original", "lstm_mdrnn", "lstm_diffusion", "ssm_mdrnn", "ssm_diffusion",
-         "ensemble5_lstm_mdrnn", "ensemble5_lstm_diffusion", "ensemble5_ssm_mdrnn", "ensemble5_ssm_diffusion"]
+COMP1_LABELS = {"original": "original MDN-LSTM", "rssm": "latent RSSM", "pixel_rssm": "RSSM", "kvae_joint_k8_long": "KVAE"}
+COMP3 = ["original", "lstm_diffusion", "ensemble5_lstm_mdrnn", "ssm_mdrnn"]
+COMP3_LABELS = {"original": "MDN-LSTM", "lstm_diffusion": "Diffusion-LSTM", "ensemble5_lstm_mdrnn": "ensemble MDN-LSTM",
+                "ssm_mdrnn": "MDN-SSM"}
 
 
 # ---------------------------------------------------------------- data
@@ -161,19 +175,22 @@ def strip(ax, y, x, color, hollow=False):
                linewidth=2 if hollow else 1.5)
 
 
-def fig_ranked(runs, rows, path, title, hollow_if=lambda r: False):
+def fig_ranked(runs, rows, path, title, hollow_if=lambda r: False, show_run=True,
+               xlabel="return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)"):
     rows = sorted(rows, key=lambda r: -r["mean"])
     fig, ax = plt.subplots(figsize=(8.5, 0.62 * len(rows) + 1.6))
     for i, r in enumerate(rows):
         strip(ax, i, np.array(list(runs[r["run"]].values())), REAL, hollow_if(r))
         ax.text(1.01, i, f"{r['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=10, color=TEXT)
-    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" for r in rows], fontsize=10, color=TEXT)
+    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" if show_run else r["model"] for r in rows], fontsize=10, color=TEXT)
     for i, r in enumerate(rows):
-        ax.text(-0.01, i + 0.22, r["run"], transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=7.5, color=MUTED)
+        if show_run:
+            ax.text(-0.01, i + 0.22, r["run"], transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=7.5, color=MUTED)
     ax.set_ylim(len(rows) - 0.5, -0.5)
     axes_style(ax)
-    ax.set_xlabel("return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)", color=MUTED, fontsize=9)
-    ax.set_title(title, loc="left", fontsize=12, color=TEXT)
+    ax.set_xlabel(xlabel, color=MUTED, fontsize=9)
+    if title:
+        ax.set_title(title, loc="left", fontsize=12, color=TEXT)
     fig.tight_layout(); fig.savefig(path, dpi=160); plt.close(fig)
 
 
@@ -182,13 +199,14 @@ runs = read_all()
 print(f"{len(runs)} tested controllers in {IN}/")
 
 # 1. real-game controllers, original vs state-space memories
-items = [(NICE[m], pick(runs, m, False), "real") for m in COMP1]
+items = [(COMP1_LABELS[m], pick(runs, m, False), "real") for m in COMP1]
 missing = [m for (m, (_, r, _)) in zip(COMP1, items) if r is None]
 items = [it for it in items if it[1]]
 rows1 = summarise(runs, items)
 t1 = tests(runs, [(a[0], a[1], b[0], b[1]) for a, b in itertools.combinations(items, 2)])
 write(rows1, join(OUT, "comp1_state_space.csv")); write(t1, join(OUT, "comp1_state_space_tests.csv"))
-fig_ranked(runs, rows1, join(OUT, "fig_comp1_state_space.png"), "Real-game controllers: original vs state-space memories")
+fig_ranked(runs, rows1, join(OUT, "fig_comp1_state_space.png"), None, show_run=False,
+           xlabel="Return in the real CarRacing game")
 print("\n1. real game, state-space memories" + (f"  (no test file for: {missing})" if missing else ""))
 for r in sorted(rows1, key=lambda r: -r["mean"]):
     print(f"  {r['model']:<22} {r['run']:<32} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]  solved {r['solved']:.0%}")
@@ -210,8 +228,14 @@ if rows2:
         rr = {r["trained_in"]: r for r in rows2 if r["model"] == m}
         for cond, col, dy in (("real", REAL, -0.17), ("dream", DREAM, 0.17)):
             strip(ax, i + dy, np.array(list(runs[rr[cond]["run"]].values())), col)
+        jh = dream_score(rr["dream"]["run"])
+        if jh is not None:
+            ax.plot([rr["dream"]["mean"], jh], [i + 0.17, i + 0.17], ls=":", color=INDREAM, lw=1.5, zorder=1)
+            ax.scatter([jh], [i + 0.17], marker="D", s=60, color=INDREAM, edgecolor="white", linewidth=1, zorder=5)
+            ax.text(jh, i + 0.17 + 0.2, f"{jh:.0f}", ha="center", va="top", fontsize=8.5, color=INDREAM)
         t = next(t for t in t2 if t["a"].startswith(m + " "))
-        ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}",
+        ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}"
+                + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
                 transform=ax.get_yaxis_transform(), va="center", fontsize=9, color=TEXT)
         ax.text(-0.01, i + 0.36, f"{rr['real']['run']} / {rr['dream']['run']}", transform=ax.get_yaxis_transform(),
                 ha="right", va="center", fontsize=7, color=MUTED)
@@ -220,8 +244,9 @@ if rows2:
     axes_style(ax)
     ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
     ax.scatter([], [], color=DREAM, s=50, label="trained in the dream")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, frameon=False, fontsize=9)
-    ax.set_xlabel("return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)", color=MUTED, fontsize=9)
+    ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream ($\\hat J$)")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False, fontsize=9)
+    ax.set_xlabel("return (blue, orange: real game, 100 tracks, mean and 95% CI; green: inside the dream, 100 dreams)", color=MUTED, fontsize=9)
     ax.set_title("Same memory, controller trained in the real game vs in its dream", loc="left", fontsize=12, color=TEXT)
     fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
 print("\n2. dream vs real")
@@ -230,19 +255,17 @@ for r in rows2:
 show_tests("2. real - dream", t2)
 
 # 3. real-game controllers, MDN / diffusion memories and ensembles
-items = [(NICE[m], pick(runs, m, False), "real") for m in COMP3]
+items = [(COMP3_LABELS[m], pick(runs, m, False), "real") for m in COMP3]
 items = [it for it in items if it[1]]
 rows3 = summarise(runs, items)
 t3 = tests(runs, [(a[0], a[1], b[0], b[1]) for a, b in itertools.combinations(items, 2)])
 write(rows3, join(OUT, "comp3_memories.csv")); write(t3, join(OUT, "comp3_memories_tests.csv"))
 fig_ranked(runs, rows3, join(OUT, "fig_comp3_memories.png"),
-           "Real-game controllers: MDN and diffusion memories\n(filled = single model, hollow = 5-model ensemble)",
-           hollow_if=lambda r: r["model"].startswith("ensemble"))
-print("\n3. real game, MDN / diffusion memories")
+           "Different memories in the original World Model structure",
+           hollow_if=lambda r: r["model"].startswith("ensemble"), show_run=False, xlabel="Return in the real CarRacing game")
+print("\n3. real game, memories in the original World Model structure")
 for r in sorted(rows3, key=lambda r: -r["mean"]):
     print(f"  {r['model']:<26} {r['run']:<28} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]  solved {r['solved']:.0%}")
-ens = [t for t in t3 if t["a"].startswith("ensemble ") != t["b"].startswith("ensemble ")
-       and t["a"].replace("ensemble ", "") == t["b"].replace("ensemble ", "")]
-show_tests("3. ensemble vs single model (from the full set of pairs)", ens)
+show_tests("3. pairs", t3)
 print(f"\n   {sum(t['p_holm'] < 0.05 for t in t3)} of {len(t3)} pairs differ (all pairs in {OUT}/comp3_memories_tests.csv)")
 print(f"\nfigures and tables in {OUT}/")
