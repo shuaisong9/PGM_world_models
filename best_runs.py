@@ -36,9 +36,21 @@ def best_of_families(returns, verbose=True):
         groups.setdefault(family(name), []).append(name)
     keep = {}
     for key, names in sorted(groups.items()):
-        best = max(names, key=lambda n: np.mean(list(returns[n].values())))
+        # ties (same mean to the nearest point, e.g. -93 vs -93) go to the no-cap rerun, then to the longer-trained memory
+        best = max(names, key=lambda n: (round(float(np.mean(list(returns[n].values())))), n.endswith("_nocap"), "_long" in n))
         keep[best] = returns[best]
         if verbose and len(names) > 1:
             others = ", ".join(f"{n} ({np.mean(list(returns[n].values())):.0f})" for n in names if n != best)
             print(f"[best of family {key[0]}/{key[1]}] {best} ({np.mean(list(returns[best].values())):.0f}); left out: {others}")
     return keep
+
+
+SHORT = [("kvae_joint_k8_long", "kvae"), ("ensemble5_", "ens5_"), ("lstm_diffusion", "lstm_diff"), ("ssm_diffusion", "ssm_diff"),
+         ("_nocap", ""), ("_dream", " dream"), ("_tau", " τ"), ("_v2", "")]
+
+
+def label(name):
+    """Short figure label: 'kvae_joint_k8_long_dream_nocap' -> 'kvae dream'. CSVs keep the full run names."""
+    for a, b in SHORT:
+        name = name.replace(a, b)
+    return name

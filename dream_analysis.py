@@ -8,6 +8,7 @@ Reads, for every dream controller found:
 
     python dream_analysis.py         -> eval_results/dream/{dream_summary.csv, fig_dream_gap.png}
 """
+from best_runs import label
 import argparse
 import csv
 import glob
@@ -106,7 +107,7 @@ if done:
             ax.scatter(r["real_trained_mean"], i, marker="^", color="#1f9e4a", s=90, zorder=3,
                        edgecolor="white", linewidth=1,
                        label="real-trained, same memory" if not any("real_trained_mean" in q for q in done[:i]) else None)
-    ax.set_yticks(range(len(done)), [r["controller"] for r in done])
+    ax.set_yticks(range(len(done)), [label(r["controller"]) for r in done])
     ax.set_xlabel("return (100 episodes)"); ax.axvline(900, ls=":", color="#999999")
     ax.set_title("Dream-to-reality gap"); ax.legend(loc="lower right", fontsize=8, frameon=False)
     ax.invert_yaxis(); fig.tight_layout(); fig.savefig(join(OUT, "fig_dream_gap.png"), dpi=160)
