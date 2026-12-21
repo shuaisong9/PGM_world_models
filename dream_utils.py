@@ -62,8 +62,12 @@ def clip_actions(a):
 
 
 def rollout_files(data_dir, train=True):
-    """Same files and split as data/loaders.py (ctallec): every <data_dir>/<subdir>/*.npz, last 600 = test."""
+    """Same files and split as data/loaders.py: <data_dir>/split.json when it exists (train or test), otherwise
+    the original rule (every <data_dir>/<subdir>/*.npz in directory order, last 600 = test)."""
     import os
+    if os.path.exists(join(data_dir, "split.json")):
+        from data.split import split_files
+        return split_files(data_dir, "train" if train else "test")
     files = [join(data_dir, sd, f) for sd in os.listdir(data_dir) if os.path.isdir(join(data_dir, sd))
              for f in os.listdir(join(data_dir, sd)) if f.endswith(".npz")]
     if not files:

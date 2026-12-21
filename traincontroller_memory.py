@@ -44,9 +44,14 @@ parser.add_argument('--memory', type=str, default='original',          # CHANGED
                     help="'original' (exp_dir/mdrnn) or a folder name in exp_dir/memory/")
 parser.add_argument('--max-generations', type=int, default=0,             # CHANGED
                     help="stop after this many generations in total (0 = no limit, as the original)")
+parser.add_argument('--seed', type=int, default=None,
+                    help="seed for numpy, torch and CMA-ES (default: unseeded, as the original); tracks stay random")
 parser.add_argument('--fresh', action='store_true',                       # CHANGED
                     help="ignore ctrl_<memory>/cma_state.pkl and restart CMA-ES from best.tar (old behaviour)")
 args = parser.parse_args()
+if args.seed is not None:
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
 # CHANGED: the full CMA-ES state is saved every 3 generations to ctrl_<memory>/cma_state.pkl, so a
 # preempted / requeued / resubmitted job CONTINUES (same sigma, same generation count, same wandb run)
@@ -187,7 +192,7 @@ if exists(ctrl_file):
 
 parameters = controller.parameters()
 es = cma.CMAEvolutionStrategy(flatten_parameters(parameters), 0.1,
-                              {'popsize': pop_size})
+                              {'popsize': pop_size, **({'seed': args.seed + 1} if args.seed is not None else {})})
 
 epoch = 0
 log_step = 3
