@@ -230,9 +230,23 @@ for m in COMP1:
         pairs2.append((COMP1_LABELS[m] + " real", r_real, COMP1_LABELS[m] + " dream", r_dream))
 t2 = tests(runs, pairs2)
 write(rows2, join(OUT, "comp2_dream_vs_real.csv")); write(t2, join(OUT, "comp2_dream_vs_real_tests.csv"))
+def e9_metric(run, key="open_loop_h43"):
+    """E9 prediction metric (pixel space) of the memory behind a controller run, or None."""
+    f = join(IN, "exp9_rssm", "metrics.csv")
+    if not os.path.exists(f):
+        return None
+    mem = re.sub(r"_dream.*$", "", run)
+    with open(f) as fh:
+        for row in csv.DictReader(fh):
+            if row["model"] == mem and row.get(key):
+                return float(row[key])
+    return None
+
+
 if rows2:
     mems = list(dict.fromkeys(r["model"] for r in rows2))
-    fig, ax = plt.subplots(figsize=(7.6, 0.82 * len(mems) + 1.6))
+    fig, (axm, ax) = plt.subplots(1, 2, figsize=(9.6, 0.82 * len(mems) + 2.6), sharey=True,
+                                  gridspec_kw={"width_ratios": [1.25, 4], "wspace": 0.5})
     for i, m in enumerate(mems):
         rr = {r["trained_in"]: r for r in rows2 if r["model"] == m}
         for cond, col, dy in (("real", REAL, -0.17), ("dream", DREAM, 0.17)):
@@ -244,22 +258,46 @@ if rows2:
             ax.text(jh + 18, i + 0.17, f"{jh:.0f}", ha="left", va="center", fontsize=11, color=INDREAM)
         t = next(t for t in t2 if t["a"].startswith(m + " "))
         ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}"
-                + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
-                transform=ax.get_yaxis_transform(), va="center", fontsize=11, color=TEXT)
+                 + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
+                 transform=ax.get_yaxis_transform(), va="center", fontsize=11, color=TEXT)
+        # prediction quality of each controller's memory (E9, pixel space): filled = real-trained, hollow = dream-trained
+        for cond, dy, hollow in (("real", -0.17, False), ("dream", 0.17, True)):
+            v = e9_metric(rr[cond]["run"], "pred1_mse")
+            if v is None:
+                axm.text(0.5, i + dy, "n/a", transform=axm.get_yaxis_transform(), ha="center", va="center", fontsize=9, color=MUTED)
+            else:
+                col = REAL if cond == "real" else DREAM
+                axm.scatter([v * 1e3], [i + dy], s=60, color="white" if hollow else col, edgecolor=col, linewidth=1.8, zorder=3)
     ax.set_yticks(range(len(mems)), [m.replace("original ", "original\n") for m in mems], fontsize=13, color=TEXT)
+    ax.tick_params(axis="y", labelleft=True, labelsize=13, labelcolor=TEXT)    # model names between the two panels
+    axm.tick_params(axis="y", labelleft=False)
     for k in range(len(mems) - 1):                     # separators between models
         ax.axhline(k + 0.5, color="#c8c8c8", lw=0.8, zorder=0)
+        axm.axhline(k + 0.5, color="#c8c8c8", lw=0.8, zorder=0)
+    for sp in ("top", "right", "left"):
+        axm.spines[sp].set_visible(False)
+    axm.spines["bottom"].set_color("#999999")
+    axm.grid(axis="x", color=GRID, lw=0.8); axm.set_axisbelow(True)
+    axm.tick_params(axis="x", colors=MUTED, length=0, labelsize=11); axm.tick_params(axis="y", length=0, labelsize=13, labelcolor=TEXT)
+    axm.set_title("Prediction error\nof the memory", fontsize=12, color=TEXT, pad=22)
+    xs = [c.get_offsets()[:, 0] for c in axm.collections if len(c.get_offsets())]
+    if xs:
+        axm.set_xlim(0, 1.15 * float(np.concatenate(xs).max()))
+    axm.set_xlabel("pixel MSE ×10³,\n1 frame ahead", color=MUTED, fontsize=11)
+    axm.annotate("better", xy=(0.12, 1.04), xytext=(0.55, 1.04), xycoords="axes fraction", ha="left", va="center",
+                 fontsize=11, color="#d62728", annotation_clip=False,
+                 arrowprops=dict(arrowstyle="-|>", color="#d62728", lw=1.6, shrinkA=2, shrinkB=0))
     ax.set_ylim(len(mems) - 0.4, -0.6)
     axes_style(ax)
     ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
     ax.scatter([], [], color=DREAM, s=50, label="trained in the dream")
     ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2, frameon=False, fontsize=11)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.3), ncol=2, frameon=False, fontsize=11)
     ax.set_xlabel("Return in the CarRacing game\n(blue, orange: real game, green: inside the dream)", color=MUTED, fontsize=12)
     ax.tick_params(axis="x", labelsize=12)
     better_arrow(ax)
     ax.set_title("Controller trained in the real game vs in its dream", loc="center", fontsize=14, color=TEXT)
-    fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
+    fig.subplots_adjust(left=0.04, right=0.82, top=0.86, bottom=0.30, wspace=0.5); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
 print("\n2. dream vs real")
 for r in rows2:
     print(f"  {r['model']:<22} {r['trained_in']:<6} {r['run']:<32} {r['mean']:7.1f}  [{r['ci_low']:.0f}, {r['ci_high']:.0f}]")
