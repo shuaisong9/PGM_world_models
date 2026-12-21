@@ -26,6 +26,9 @@ ACT_HIGH = torch.tensor([1.0, 1.0, 1.0])
 
 
 def load_any_memory(logdir, name, device):
+    if name.startswith("pixel_"):                     # Experiment 9 pixel RSSM (models/pixel_rssm_memory.py)
+        from models.pixel_rssm_memory import load_pixel_rssm
+        return load_pixel_rssm(logdir, name, device)[0]
     if name == "original":
         model, _ = load_original_mdrnn(join(logdir, "mdrnn", "best.tar"), device)
     else:
@@ -33,7 +36,11 @@ def load_any_memory(logdir, name, device):
     return model.to(device).eval()
 
 
-def load_vae(logdir, device):
+def load_vae(logdir, device, memory=None):
+    """The World Models VAE; for a pixel RSSM, its own frame encoder (posterior over s with h = 0)."""
+    if memory is not None and memory.startswith("pixel_"):
+        from models.pixel_rssm_memory import load_pixel_rssm
+        return load_pixel_rssm(logdir, memory, device)[1]
     vae = VAE(3, LSIZE).to(device)
     ck = torch.load(join(logdir, "vae", "best.tar"), map_location=device, weights_only=False)
     vae.load_state_dict(ck["state_dict"])

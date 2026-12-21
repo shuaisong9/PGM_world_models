@@ -8,6 +8,7 @@ Reads, for every dream controller found:
 
     python dream_analysis.py         -> eval_results/dream/{dream_summary.csv, fig_dream_gap.png}
 """
+from best_runs import label
 import argparse
 import csv
 import glob
@@ -23,6 +24,7 @@ import matplotlib.pyplot as plt
 p = argparse.ArgumentParser()
 p.add_argument("--results", default="eval_results")
 p.add_argument("--perms", type=int, default=20000)
+p.add_argument("--all_runs", action="store_true", help="every dream controller instead of the best run of each family")
 args = p.parse_args()
 OUT = join(args.results, "dream"); os.makedirs(OUT, exist_ok=True)
 rng = np.random.default_rng(0)
@@ -43,8 +45,20 @@ def paired_p(a, b):
     return float((np.abs((signs * d).mean(1)) >= obs).mean())
 
 
+# one row per family (best run, see best_runs.py) unless --all_runs
+KEEP = None
+if not args.all_runs:
+    from best_runs import best_of_families
+    tested = {}
+    for fcsv in glob.glob(join(args.results, "controller_test_*_dream*.csv")):
+        n = os.path.basename(fcsv)[len("controller_test_"):-4]
+        tested[n] = returns(n)
+    KEEP = set(best_of_families(tested))
+
 rows = []
 for f in sorted(glob.glob("exp_dir*/ctrl_*_dream*/best.tar")):
+    if KEEP is not None and basename(dirname(f))[len("ctrl_"):] not in KEEP:
+        continue
     s = torch.load(f, map_location="cpu", weights_only=False)
     if s.get("trained_in") != "dream":
         continue
@@ -90,9 +104,10 @@ if done:
         ax.scatter(r["dream_return"], i, marker="D", color="#f2a600", s=60, zorder=3,
                    label="in the dream ($\\hat J$)" if i == 0 else None)
         if "real_trained_mean" in r:
-            ax.scatter(r["real_trained_mean"], i, marker="|", color="#333333", s=300, zorder=2,
-                       label="real-trained, same memory" if i == 0 else None)
-    ax.set_yticks(range(len(done)), [r["controller"] for r in done])
+            ax.scatter(r["real_trained_mean"], i, marker="^", color="#1f9e4a", s=90, zorder=3,
+                       edgecolor="white", linewidth=1,
+                       label="real-trained, same memory" if not any("real_trained_mean" in q for q in done[:i]) else None)
+    ax.set_yticks(range(len(done)), [label(r["controller"]) for r in done])
     ax.set_xlabel("return (100 episodes)"); ax.axvline(900, ls=":", color="#999999")
     ax.set_title("Dream-to-reality gap"); ax.legend(loc="lower right", fontsize=8, frameon=False)
     ax.invert_yaxis(); fig.tight_layout(); fig.savefig(join(OUT, "fig_dream_gap.png"), dpi=160)

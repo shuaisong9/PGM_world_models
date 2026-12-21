@@ -24,9 +24,9 @@ export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
 
 # runs: logdir | memory | tau      (the memory models are only READ, never retrained)
-LOGDIRS=(exp_dir  exp_dir  exp_dir  exp_dir_kvae_joint_k8_long)
-MEMORIES=(original original rssm    kvae_joint_k8_long)
-TAUS=(1.0         1.15     1.0      1.0)
+LOGDIRS=(exp_dir  exp_dir  exp_dir  exp_dir_kvae_joint_k8_long exp_dir exp_dir exp_dir)
+MEMORIES=(original original rssm    kvae_joint_k8_long rssm_long pixel_scratch pixel_init)
+TAUS=(1.0         1.15     1.0      1.0 1.0 1.0 1.0)
 i=$SLURM_ARRAY_TASK_ID
 LOGDIR=${LOGDIRS[$i]}; MEMORY=${MEMORIES[$i]}; TAU=${TAUS[$i]}
 NAME=${MEMORY}_dream; [ "$TAU" != "1.0" ] && NAME=${NAME}_tau${TAU}

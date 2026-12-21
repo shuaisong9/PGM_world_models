@@ -11,6 +11,7 @@ name contains "_dream" (written by 11_eval_dream.sh), otherwise "real-trained" (
                                                (b) the best real-trained controller
    eval_results/dream/fig_dream_vs_real.png   every track as a dot, mean and 95% CI, sorted
 """
+from best_runs import label
 import csv
 import glob
 import os
@@ -45,6 +46,10 @@ for f in sorted(glob.glob(join(RES, "controller_test_*.csv"))):
         ctrls[name] = d
 if not ctrls:
     raise SystemExit("no eval_results/controller_test_*.csv found")
+import sys
+if "--all_runs" not in sys.argv:            # one row per model family: its best run (see best_runs.py)
+    from best_runs import best_of_families
+    ctrls = best_of_families(ctrls)
 
 is_dream = lambda n: "_dream" in n
 base = lambda n: re.sub(r"_v2$", "", n)
@@ -69,6 +74,14 @@ for (dset, m), vals in read_metrics(sorted(glob.glob(join(RES, "exp7_ood", "resu
 METRICS = [("nll_per_dim", "NLL / dim"), ("energy_score", "energy score"), ("ood_energy_score", "energy score,\nshifted (E7)")]
 memory_of = lambda n: re.sub(r"_dream.*$", "", n)
 
+
+def spearman(x, y, n_perm=20000):
+    """Spearman rank correlation with a permutation p-value (numpy only, no scipy)."""
+    rk = lambda v: np.argsort(np.argsort(v)).astype(float)
+    a, b = rk(np.asarray(x)), rk(np.asarray(y))
+    rho = float(np.corrcoef(a, b)[0, 1])
+    perm = np.array([np.corrcoef(a, np.random.default_rng(i).permutation(b))[0, 1] for i in range(n_perm)])
+    return rho, float((np.abs(perm) >= abs(rho) - 1e-12).mean())
 
 def summary(r):
     m, se = r.mean(), r.std(ddof=1) / np.sqrt(len(r))
@@ -103,8 +116,10 @@ for x in rows:
     if x["trained_in"] != "dream":
         continue
     n = x["controller"]
-    for label, ref in (("same memory", memory_of(n)), ("best real-trained", best_real)):
-        if ref is None or ref not in ctrls or (label == "best real-trained" and ref == memory_of(n)):
+    from best_runs import family
+    same = next((m for m in ctrls if not is_dream(m) and family(m)[0] == family(n)[0]), memory_of(n))
+    for label, ref in (("same memory", same), ("best real-trained", best_real)):
+        if ref is None or ref not in ctrls or (label == "best real-trained" and ref == same):
             continue                                   # same memory already IS the best: one test is enough
         seeds = sorted(set(ctrls[n]) & set(ctrls[ref]))
         a, b = np.array([ctrls[n][s] for s in seeds]), np.array([ctrls[ref][s] for s in seeds])
@@ -145,7 +160,7 @@ for axm, (k, title) in zip(axes[1:], mets):
     present = [v for v in vals if v is not None]
     pad = 0.15 * (max(present) - min(present) + 1e-9)
     axm.set_xlim(min(present) - pad, max(present) + pad)
-ax.set_yticks(range(len(rows)), [x["controller"] for x in rows], fontsize=8, color=TEXT)
+ax.set_yticks(range(len(rows)), [label(x["controller"]) for x in rows], fontsize=8, color=TEXT)
 ax.set_ylim(len(rows) - 0.5, -1.3)                 # room at the top for the reference labels
 ax.axvline(900, ls=(0, (2, 3)), color=TEXT2, lw=1, zorder=1)
 ax.text(900, -0.95, "solved (900)", fontsize=7, color=TEXT2, ha="center")
@@ -173,12 +188,11 @@ for x in rows:
 for t in tests:
     print(f"{t['dream_controller']} vs {t['reference']} ({t['comparison']}): {t['dream_mean']} vs {t['reference_mean']}, "
           f"difference {t['difference']}, p {'< 0.00005' if t['p_value'] == 0 else '= ' + str(t['p_value'])}")
-from scipy.stats import spearmanr
 real_rows = [x for x in rows if x["trained_in"] == "real game"]
 for k, t in METRICS:
     pts = [(x[f"memory_{k}"], x["mean"]) for x in real_rows if f"memory_{k}" in x]
     if len(pts) >= 4:
-        rho, pv = spearmanr([a_ for a_, _ in pts], [b_ for _, b_ in pts])
+        rho, pv = spearman([a_ for a_, _ in pts], [b_ for _, b_ in pts], 5000)
         print(f"real-trained: Spearman(real return, memory {k}) = {rho:+.2f} (p = {pv:.3f}, n = {len(pts)}; "
               f"negative = better prediction goes with better driving)")
 print(f"saved {OUT}/dream_vs_real.csv, dream_vs_real_tests.csv, fig_dream_vs_real.png")

@@ -41,6 +41,9 @@ p.add_argument("--data_dir", default="datasets/carracing")
 p.add_argument("--name", default=None, help="controller folder name (default <memory>_dream[_tau..])")
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--no_wandb", action="store_true")
+p.add_argument("--snapshot_every", type=int, default=0,
+               help="every N generations save the evaluated controller to ctrl_<name>/snapshots/gen_<g>.tar (0 = off); "
+                    "last.tar (the latest evaluated controller) is always saved")
 args = p.parse_args()
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.manual_seed(args.seed); np.random.seed(args.seed)
@@ -49,12 +52,19 @@ ctrl_dir = join(args.logdir, f"ctrl_{name}")
 os.makedirs(ctrl_dir, exist_ok=True)
 
 # ---------------------------------------------------------------- model and dream
-vae = load_vae(args.logdir, device)
-M = load_any_memory(args.logdir, args.memory, device)
-head = RewardHead().to(device).eval()
-rh = torch.load(join(args.logdir, "dream", args.memory, "reward_head.tar"), map_location=device, weights_only=False)
-head.load_state_dict(rh["state_dict"])
-print(f"reward head: epoch {rh['epoch']}, tile AUC {rh['tile_auc']:.3f}, reward R^2 {rh['reward_r2']:.3f}")
+if args.memory.startswith("pixel_"):
+    # pixel RSSM (Experiment 9): its own encoder, and its own reward head trained with the model;
+    # the dream runs in its state space (Dreamer-style imagination: s ~ prior, no decoding)
+    from models.pixel_rssm_memory import load_pixel_rssm
+    M, vae, head, _ = load_pixel_rssm(args.logdir, args.memory, device)
+    print("reward head: the pixel RSSM's own (see tile_auc in eval_results/exp9_rssm/metrics.csv)")
+else:
+    vae = load_vae(args.logdir, device)
+    M = load_any_memory(args.logdir, args.memory, device)
+    head = RewardHead().to(device).eval()
+    rh = torch.load(join(args.logdir, "dream", args.memory, "reward_head.tar"), map_location=device, weights_only=False)
+    head.load_state_dict(rh["state_dict"])
+    print(f"reward head: epoch {rh['epoch']}, tile AUC {rh['tile_auc']:.3f}, reward R^2 {rh['reward_r2']:.3f}")
 for q in list(M.parameters()) + list(head.parameters()):
     q.requires_grad_(False)
 env = DreamEnv(M, head, vae, args.data_dir, device, tau=args.tau, seed=args.seed)
@@ -101,6 +111,14 @@ while not es.stop() and (args.max_generations == 0 or generation < args.max_gene
         log.update({"eval/return": float(ev.mean()), "eval/std": float(ev.std())})
         print(f"Current dream evaluation: {ev.mean():.1f} +- {ev.std():.1f}"
               f"  (dreams cut by a model blow-up so far: {env.n_broken}/{env.n_episodes})", flush=True)
+        from utils.misc import load_parameters
+        snap = {"epoch": generation, "reward": float(ev.mean()), "dream_return": float(ev.mean()), "dream_std": float(ev.std()),
+                "tau": args.tau, "memory": args.memory, "trained_in": "dream", "sigma": float(es.sigma)}
+        last = Controller(LSIZE, RSIZE, ASIZE); load_parameters(best_sol, last)
+        torch.save({**snap, "state_dict": last.state_dict()}, join(ctrl_dir, "last.tar"))
+        if args.snapshot_every and generation % args.snapshot_every == 0:
+            os.makedirs(join(ctrl_dir, "snapshots"), exist_ok=True)
+            torch.save({**snap, "state_dict": last.state_dict()}, join(ctrl_dir, "snapshots", f"gen_{generation:06d}.tar"))
         if cur_best is None or -ev.mean() < cur_best:
             cur_best = -ev.mean()
             from utils.misc import load_parameters

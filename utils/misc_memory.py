@@ -9,19 +9,6 @@ from models import VAE, Controller
 from models.load_memory import load_memory, load_original_mdrnn    # CHANGED
 from utils.misc import gym, transform, load_parameters, ASIZE, LSIZE, RSIZE
 
-# Gymnasium's CarRacing creates pygame.font.Font(...) on every step, which re-opens the
-# font file from disk each time (huge filesystem load on a cluster). Cache it per process.
-import functools
-import pygame
-pygame.font.init()
-_pygame_font = pygame.font.Font
-
-@functools.lru_cache(maxsize=None)
-def _cached_font(name, size):
-    return _pygame_font(name, size)
-
-pygame.font.Font = lambda name=None, size=12: _cached_font(name, size)
-
 
 class MemoryRolloutGenerator(object):
     """ Utility to generate rollouts.
@@ -44,6 +31,7 @@ class MemoryRolloutGenerator(object):
         vae_file, ctrl_file = \
             [join(mdir, m, 'best.tar') for m in ['vae', 'ctrl_' + memory]]    # CHANGED
         rnn_file = join(mdir, 'mdrnn', 'best.tar') if memory == 'original' \
+            else join(mdir, 'rssm_pixel', memory, 'best.tar') if memory.startswith('pixel_') \
             else join(mdir, 'memory', memory, 'best.tar')                     # CHANGED
 
         assert exists(vae_file) and exists(rnn_file),\
@@ -58,7 +46,11 @@ class MemoryRolloutGenerator(object):
         self.vae.load_state_dict(vae_state['state_dict'])
 
         # CHANGED: any memory model instead of MDRNNCell
-        if memory == 'original':
+        if memory.startswith('pixel_'):
+            # Experiment 9 pixel RSSM: it encodes frames itself, so it replaces the VAE as well
+            from models.pixel_rssm_memory import load_pixel_rssm
+            self.mdrnn, self.vae, _, rnn_state = load_pixel_rssm(mdir, memory, device)
+        elif memory == 'original':
             self.mdrnn, rnn_state = load_original_mdrnn(rnn_file, device)
         else:
             self.mdrnn, rnn_state = load_memory(rnn_file, device)
@@ -70,7 +62,7 @@ class MemoryRolloutGenerator(object):
 
         # load controller if it was previously saved
         if exists(ctrl_file):
-            ctrl_state = torch.load(ctrl_file, map_location={'cuda:0': str(device)}, weights_only=False)
+            ctrl_state = torch.load(ctrl_file, map_location={'cuda:0': str(device)}, weights_only=False)  # CHANGED: own checkpoints contain numpy scalars
             print("Loading Controller with reward {}".format(
                 ctrl_state['reward']))
             self.controller.load_state_dict(ctrl_state['state_dict'])
@@ -97,6 +89,15 @@ class MemoryRolloutGenerator(object):
         _, latent_mu, _ = self.vae(obs)
         action = self.controller(latent_mu, hidden[0])
         next_hidden = self.mdrnn.step(action, latent_mu, hidden)    # CHANGED
+        # CHANGED: a memory whose state blows up numerically (seen with the KVAE under some controllers) would send
+        # NaN actions to the game and crash it; instead the car coasts for that step and the memory is restarted
+        if not torch.isfinite(action).all() or not all(torch.isfinite(t).all() for t in next_hidden
+                                                       if torch.is_tensor(t) and t.is_floating_point()):
+            self.n_memory_resets = getattr(self, 'n_memory_resets', 0) + 1
+            if self.n_memory_resets == 1:
+                print("warning: memory state not finite, restarting the memory (counted in n_memory_resets)")
+            action = torch.nan_to_num(action, nan=0.0, posinf=0.0, neginf=0.0)
+            next_hidden = self.mdrnn.initial_state(1, self.device)
         return action.squeeze().cpu().numpy(), next_hidden
 
     def rollout(self, params, render=False):
