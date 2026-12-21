@@ -67,6 +67,9 @@ p.add_argument('--no_reward', action='store_true', help="pixel variants: drop th
 p.add_argument('--val_batches', type=int, default=20)
 p.add_argument('--eval_batches', type=int, default=60)
 p.add_argument('--context', type=int, default=8)
+p.add_argument('--rolling', action='store_true',
+               help="k-step-ahead errors with every frame up to t observed, averaged over many starting times t")
+p.add_argument('--horizon_max', type=int, default=20, help="--rolling: predict up to this many frames ahead")
 p.add_argument('--gap', type=int, nargs=2, default=[20, 30], help="hidden frames [start, end)")
 p.add_argument('--baselines', nargs='*', default=['original', 'lstm_mdrnn', 'rssm', 'rssm_long'])
 p.add_argument('--kvae', default='joint_k8_long', help="E8 KVAE run in exp_dir/kvae/ to compare with ('' = none)")
@@ -252,6 +255,82 @@ def step_preds(model, u, z, n_obs, T):
     return torch.stack(preds, 1)
 
 
+@torch.no_grad()
+def evaluate_rolling():
+    """k-step-ahead prediction with EVERY frame up to t observed, for k = 1..horizon_max, averaged over all starting
+    times t = context .. T - horizon_max (same t for every k, so the horizons are comparable). k = 1 is the usual
+    one-step error. Writes rolling.csv (mean per k) and rolling_per_sequence.csv (per sequence, k = 1, 10, 20)."""
+    out = join(args.out, "exp9_rssm"); os.makedirs(out, exist_ok=True)
+    base_vae = load_base_vae().eval()
+    pixel = {}
+    for v in ("pixel_scratch", "pixel_init"):
+        path = join(RDIR, v, "best.tar")
+        if exists(path):
+            ck = torch.load(path, map_location=device, weights_only=False)
+            mdl = PixelRSSM(ASIZE, free_nats=ck["free_nats"], kl_balance=ck["kl_balance"]).to(device).eval()
+            mdl.load_state_dict(ck["state_dict"]); pixel[v] = mdl
+    kv = None
+    path = join(args.logdir, "kvae", args.kvae, "best.tar") if args.kvae else ""
+    if path and exists(path):
+        ck = torch.load(path, map_location=device, weights_only=False)
+        dyn = KalmanDynamics(LSIZE, ASIZE, ck["state_dim"], ck["K"]).to(device).eval(); dyn.load_state_dict(ck["dyn"])
+        kvae_vae = base_vae
+        if ck["joint"]:
+            kvae_vae = VAE(3, LSIZE).to(device).eval(); kvae_vae.load_state_dict(ck["vae"])
+        kv = (f"kvae_{args.kvae}", kvae_vae, dyn)
+    mdns = load_models(args.logdir, args.baselines, device)
+
+    T, Hm = args.seq_len + 1, args.horizon_max
+    starts = list(range(args.context, T - Hm + 1))
+    assert starts, f"--seq_len {args.seq_len} too short for --context {args.context} and --horizon_max {Hm}"
+    names = list(pixel) + ([kv[0]] if kv else []) + list(mdns) + ["copy_last"]
+    tot = {n: np.zeros(Hm) for n in names}
+    per_seq = {n: {h: [] for h in (1, 10, 20) if h <= Hm} for n in names}
+    nb = 0
+    te = loader(False, 10, shuffle_seed=args.seed)
+    te.dataset.load_next_buffer()
+    for b, data in enumerate(te):
+        if b >= args.eval_batches:
+            break
+        x, u, r, d = batch(data)
+        Bsz = x.size(0)
+        mu0, _ = enc(base_vae, x)
+        if kv:
+            mu_k, _ = enc(kv[1], x)
+        acc_b = {n: torch.zeros(Bsz, Hm, device=device) for n in names}
+        for c in starts:                                   # frames 0 .. c-1 observed, predict frames c .. c+Hm-1
+            obs = torch.zeros(Bsz, T, dtype=torch.bool, device=device); obs[:, :c] = True
+            tgt = x[:, c:c + Hm]
+            for v, mdl in pixel.items():
+                pred, _ = pixel_rollout(mdl, x, u, obs)
+                acc_b[v] += pix(pred[:, c:c + Hm], tgt)
+            if kv:
+                name, kvae_vae, dyn = kv
+                f = dyn.filter(mu_k, u, obs)
+                acc_b[name] += pix(dec(kvae_vae, f["pred_mean"][:, c:c + Hm].float()), tgt)
+            for name, model in mdns.items():
+                if hasattr(model, "mean_next"):
+                    ol = step_preds(model, u, mu0, c, T)[:, c - 1:c - 1 + Hm]
+                else:
+                    ol = mdn_open_loop(model, u, mu0, c, c + Hm)
+                acc_b[name] += pix(dec(base_vae, ol), tgt)
+            acc_b["copy_last"] += pix(x[:, c - 1:c].expand(-1, Hm, -1, -1, -1), tgt)
+        for n in names:
+            e = (acc_b[n] / len(starts)).cpu().numpy()     # (B, Hm): per sequence, averaged over starting times
+            tot[n] += e.mean(0)
+            for h in per_seq[n]:
+                per_seq[n][h].extend(e[:, h - 1].tolist())
+        nb += 1
+        print(f"batch {nb}/{args.eval_batches}", flush=True)
+    write_csv([{"model": n, **{f"h{i + 1}": float(tot[n][i] / nb) for i in range(Hm)}} for n in names],
+              join(out, "rolling.csv"))
+    write_csv([{"model": n, "seq": i, **{f"h{h}": per_seq[n][h][i] for h in per_seq[n]}}
+               for n in names for i in range(len(per_seq[n][1]))], join(out, "rolling_per_sequence.csv"))
+    for n in names:
+        print(f"{n:<26} " + "  ".join(f"h{h}={tot[n][h - 1] / nb:.5f}" for h in (1, 10, 20) if h <= Hm))
+    print(f"saved {out}/rolling.csv and rolling_per_sequence.csv ({len(starts)} starting times per sequence)")
+
+
 def auc(score, label):
     order = np.argsort(score); ranks = np.empty(len(score)); ranks[order] = np.arange(1, len(score) + 1)
     npos = label.sum(); nneg = len(label) - npos
@@ -429,5 +508,7 @@ def evaluate():
 if args.train:
     assert args.variant, "--train needs --variant"
     train()
-if args.eval:
+if args.eval and args.rolling:
+    evaluate_rolling()
+elif args.eval:
     evaluate()
