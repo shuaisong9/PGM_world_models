@@ -299,6 +299,12 @@ def evaluate():
     def acc(name, key, val):
         rows[name][key] = rows[name].get(key, 0.0) + float(val)
 
+    per_seq = {n: [] for n in names}       # one-step error of every test sequence (mean over its frames), for scatter plots
+
+    def acc1(name, err):                   # err: (B, T-1) per-frame pixel MSE of the one-step prediction
+        acc(name, "pred1_mse", err.mean())
+        per_seq[name].extend(err.mean(1).detach().cpu().tolist())
+
     te = loader(False, 10, shuffle_seed=args.seed)
     te.dataset.load_next_buffer()
     for b, data in enumerate(te):
@@ -328,7 +334,7 @@ def evaluate():
             f = t["f"]
             pred, fm = pixel_rollout(mdl, x, u, ones)
             acc(v, "recon_mse", pix(mdl.decode(fm["h"], fm["mq"]), x).mean())
-            acc(v, "pred1_mse", pix(pred[:, 1:], x[:, 1:]).mean())
+            acc1(v, pix(pred[:, 1:], x[:, 1:]))
             pred_ol, _ = pixel_rollout(mdl, x, u, ctx)
             curves[v] += pix(pred_ol[:, k:], x[:, k:]).mean(0).cpu().numpy()
             pred_g, _ = pixel_rollout(mdl, x, u, gap)
@@ -348,7 +354,7 @@ def evaluate():
             acc(name, "elbo_per_frame", ((rec + ent + dyn.filter(a, u)["ll"].float()) / T).mean())
             acc(name, "recon_mse", pix(dec(kvae_vae, mu), x).mean())
             fk = dyn.filter(mu, u)
-            acc(name, "pred1_mse", pix(dec(kvae_vae, fk["pred_mean"][:, 1:].float()), x[:, 1:]).mean())
+            acc1(name, pix(dec(kvae_vae, fk["pred_mean"][:, 1:].float()), x[:, 1:]))
             fo = dyn.filter(mu, u, ctx)
             curves[name] += pix(dec(kvae_vae, fo["pred_mean"][:, k:].float()), x[:, k:]).mean(0).cpu().numpy()
             fi = dyn.filter(mu, u, gap)
@@ -361,14 +367,14 @@ def evaluate():
             uu, zz = u.transpose(0, 1), mu0[:, :-1].transpose(0, 1)
             acc(name, "recon_mse", pix(dec(base_vae, mu0), x).mean())
             if hasattr(model, "mean_next"):
-                acc(name, "pred1_mse", pix(dec(base_vae, step_preds(model, u, mu0, T, T)), x[:, 1:]).mean())
+                acc1(name, pix(dec(base_vae, step_preds(model, u, mu0, T, T)), x[:, 1:]))
                 ol = step_preds(model, u, mu0, k, T)[:, k - 1:]
                 curves[name] += pix(dec(base_vae, ol), x[:, k:]).mean(0).cpu().numpy()
                 imp = step_preds(model, u, mu0, g0, T)[:, g0 - 1:g1 - 1]
                 acc(name, "impute_mse_filter", pix(dec(base_vae, imp), x[:, g0:g1]).mean())
                 continue
             pm = predictive_mean(model, uu, zz).view(T - 1, Bsz, LSIZE).transpose(0, 1)
-            acc(name, "pred1_mse", pix(dec(base_vae, pm), x[:, 1:]).mean())
+            acc1(name, pix(dec(base_vae, pm), x[:, 1:]))
             ol = mdn_open_loop(model, u, mu0, k, T)
             curves[name] += pix(dec(base_vae, ol), x[:, k:]).mean(0).cpu().numpy()
             imp = mdn_open_loop(model, u, mu0, g0, g1)
@@ -376,7 +382,7 @@ def evaluate():
 
         # ---- copy last observed frame
         curves["copy_last"] += pix(x[:, k - 1:k].expand(-1, H, -1, -1, -1), x[:, k:]).mean(0).cpu().numpy()
-        acc("copy_last", "pred1_mse", pix(x[:, :-1], x[:, 1:]).mean())
+        acc1("copy_last", pix(x[:, :-1], x[:, 1:]))
         acc("copy_last", "impute_mse_filter", pix(x[:, g0 - 1:g0].expand(-1, g1 - g0, -1, -1, -1), x[:, g0:g1]).mean())
         nb += 1
 
@@ -397,6 +403,8 @@ def evaluate():
             f"open_loop_h{H}", "impute_mse_smooth", "impute_mse_filter", "tile_auc"]
     print_table(table, cols)
     write_csv(table, join(out, "metrics.csv"))
+    write_csv([{"model": n, "seq": i, "pred1_mse": v} for n, vals in per_seq.items() for i, v in enumerate(vals)],
+              join(out, "pred1_per_sequence.csv"))
     write_csv([{"model": n, **{f"h{i + 1}": float(c[i]) for i in range(H)}} for n, c in curves.items()],
               join(out, "horizon.csv"))
 
