@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CarRacing reruns with the fixed split, loader, seeds and equal training budgets. Run from the repo root.
-#   bash run_carracing.sh [stage]    stage in: data split vae cache memory all
+#   bash run_carracing.sh [stage]    stage in: data split vae cache memory controller reward_head dream controller_eval all
 #   GPU=0 bash run_carracing.sh vae   (default GPU 1)
 set -euo pipefail
 export CUDA_VISIBLE_DEVICES=${GPU:-1} WANDB_MODE=disabled SDL_VIDEODRIVER=dummy ASIZE=3
@@ -47,5 +47,40 @@ memory_cmd() {
 }
 if run memory; then
   for m in $MEMORY_MODELS; do for s in $SEEDS; do memory_cmd "$m" "$s"; done; done | xargs -P "$JOBS" -I{} bash -c {}
+fi
+# controllers, with dionessa's cma-es settings (population 4, 4 rollouts per candidate, a 100-rollout check every 3
+# generations), every one capped at GENS generations; controller seed s drives memory seed s. All seed-0 runs first.
+# Real game: CJOBS controllers at once, CWORKERS rollout processes each (spread over the visible GPUs).
+CTRL_MEMORIES=${CTRL_MEMORIES:-lstm_mdrnn ssm_mdrnn ensemble5_lstm_mdrnn lstm_diffusion}
+DREAM_MEMORIES=${DREAM_MEMORIES:-lstm_mdrnn rssm}
+GENS=${GENS:-600}
+CTRL_OUT=${CTRL_OUT:-$HOME/duckietown/results/carracing-2026-12-20/controllers}
+if run controller; then
+  for s in $SEEDS; do for m in $CTRL_MEMORIES; do
+    echo "nice -n 10 $PY traincontroller_memory.py --logdir $LOGDIR --memory ${m}_s$s --seed $s --n-samples 4 \
+--pop-size 4 --target-return 950 --max-workers ${CWORKERS:-7} --max-generations $GENS > $LOGS/carracing-ctrl-$m-s$s.out 2>&1"
+  done; done | xargs -P "${CJOBS:-4}" -I{} bash -c {}
+fi
+# dream: a reward head on each frozen memory, then a controller trained only inside that memory's dream
+if run reward_head; then
+  for m in $DREAM_MEMORIES; do for s in $SEEDS; do
+    $PY train_reward_head.py --logdir "$LOGDIR" --memory "${m}_s$s" --data_dir "$DATA" --no_wandb \
+      > "$LOGS/carracing-reward-head-$m-s$s.out" 2>&1
+  done; done
+fi
+if run dream; then
+  for s in $SEEDS; do for m in $DREAM_MEMORIES; do
+    echo "$PY traincontroller_dream.py --logdir $LOGDIR --memory ${m}_s$s --seed $s --data_dir $DATA \
+--max_generations $GENS --no_wandb > $LOGS/carracing-dream-$m-s$s.out 2>&1"
+  done; done | xargs -P "${DJOBS:-2}" -I{} bash -c {}
+fi
+# every trained controller in the real game, on the same 100 held-out track seeds
+if run controller_eval; then
+  mkdir -p "$CTRL_OUT"
+  for d in "$LOGDIR"/ctrl_*; do
+    n=${d##*/ctrl_}
+    echo "nice -n 10 $PY eval_controllers.py --logdir $LOGDIR --memory ${n%_dream} --ctrl_name $n --episodes 100 \
+--out $CTRL_OUT > $LOGS/carracing-eval-$n.out 2>&1"
+  done | xargs -P "${EJOBS:-8}" -I{} bash -c {}
 fi
 exit 0
