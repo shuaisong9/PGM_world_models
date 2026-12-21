@@ -57,7 +57,7 @@ GENS=${GENS:-600}
 CTRL_OUT=${CTRL_OUT:-$HOME/duckietown/results/carracing-2026-12-20/controllers}
 if run controller; then
   for s in $SEEDS; do for m in $CTRL_MEMORIES; do
-    echo "nice -n 10 $PY traincontroller_memory.py --logdir $LOGDIR --memory ${m}_s$s --seed $s --n-samples 4 \
+    echo "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 nice -n 10 $PY traincontroller_memory.py --logdir $LOGDIR --memory ${m}_s$s --seed $s --n-samples 4 \
 --pop-size 4 --target-return 950 --max-workers ${CWORKERS:-7} --max-generations $GENS > $LOGS/carracing-ctrl-$m-s$s.out 2>&1"
   done; done | xargs -P "${CJOBS:-4}" -I{} bash -c {}
 fi
@@ -79,7 +79,7 @@ if run controller_eval; then
   mkdir -p "$CTRL_OUT"
   for d in "$LOGDIR"/ctrl_*; do
     n=${d##*/ctrl_}
-    echo "nice -n 10 $PY eval_controllers.py --logdir $LOGDIR --memory ${n%_dream} --ctrl_name $n --episodes 100 \
+    echo "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 nice -n 10 $PY eval_controllers.py --logdir $LOGDIR --memory ${n%_dream} --ctrl_name $n --episodes 100 \
 --out $CTRL_OUT > $LOGS/carracing-eval-$n.out 2>&1"
   done | xargs -P "${EJOBS:-8}" -I{} bash -c {}
 fi
