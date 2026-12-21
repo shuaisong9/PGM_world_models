@@ -53,7 +53,7 @@ NICE = {"original": "original (MDN-RNN)", "rssm": "latent RSSM", "pixel_rssm": "
 COMP1 = ["original", "rssm", "pixel_rssm", "kvae_joint_k8_long"]
 COMP1_LABELS = {"original": "original MDN-LSTM", "rssm": "latent RSSM", "pixel_rssm": "RSSM", "kvae_joint_k8_long": "KVAE"}
 COMP3 = ["original", "lstm_diffusion", "ensemble5_lstm_mdrnn", "ssm_mdrnn"]
-COMP3_LABELS = {"original": "MDN-LSTM", "lstm_diffusion": "Diffusion-LSTM", "ensemble5_lstm_mdrnn": "ensemble MDN-LSTM",
+COMP3_LABELS = {"original": "MDN-LSTM", "lstm_diffusion": "Diffusion-LSTM", "ensemble5_lstm_mdrnn": "ensemble\nMDN-LSTM",
                 "ssm_mdrnn": "MDN-SSM"}
 
 
@@ -166,6 +166,13 @@ def axes_style(ax):
     ax.axvline(-100, ls=":", color="#bbbbbb", lw=1)
 
 
+def better_arrow(ax):
+    """small 'better ->' arrow under the right end of the x-axis (higher return is better)"""
+    ax.annotate("better", xy=(1.16, -0.075), xytext=(1.01, -0.075), xycoords="axes fraction", ha="left", va="center",
+                fontsize=11, color="#d62728", annotation_clip=False,
+                arrowprops=dict(arrowstyle="-|>", color="#d62728", lw=1.6, shrinkA=2, shrinkB=0))
+
+
 def strip(ax, y, x, color, hollow=False):
     jit = RNG.uniform(-0.18, 0.18, len(x))
     ax.scatter(x, y + jit, s=10, color=color, alpha=0.3, lw=0, zorder=2)
@@ -178,19 +185,21 @@ def strip(ax, y, x, color, hollow=False):
 def fig_ranked(runs, rows, path, title, hollow_if=lambda r: False, show_run=True,
                xlabel="return in the real game (100 tracks; dots = tracks, marker = mean, bar = 95% CI)"):
     rows = sorted(rows, key=lambda r: -r["mean"])
-    fig, ax = plt.subplots(figsize=(8.5, 0.62 * len(rows) + 1.6))
+    fig, ax = plt.subplots(figsize=(7.2, 0.55 * len(rows) + 1.3))
     for i, r in enumerate(rows):
         strip(ax, i, np.array(list(runs[r["run"]].values())), REAL, hollow_if(r))
-        ax.text(1.01, i, f"{r['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=10, color=TEXT)
-    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" if show_run else r["model"] for r in rows], fontsize=10, color=TEXT)
+        ax.text(1.01, i, f"{r['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=13, color=TEXT)
+    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" if show_run else r["model"] for r in rows], fontsize=13, color=TEXT)
     for i, r in enumerate(rows):
         if show_run:
             ax.text(-0.01, i + 0.22, r["run"], transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=7.5, color=MUTED)
     ax.set_ylim(len(rows) - 0.5, -0.5)
     axes_style(ax)
-    ax.set_xlabel(xlabel, color=MUTED, fontsize=9)
+    ax.set_xlabel(xlabel, color=MUTED, fontsize=12)
+    ax.tick_params(axis="x", labelsize=12)
+    better_arrow(ax)
     if title:
-        ax.set_title(title, loc="left", fontsize=12, color=TEXT)
+        fig.suptitle(title, fontsize=14, color=TEXT)
     fig.tight_layout(); fig.savefig(path, dpi=160); plt.close(fig)
 
 
@@ -223,7 +232,7 @@ t2 = tests(runs, pairs2)
 write(rows2, join(OUT, "comp2_dream_vs_real.csv")); write(t2, join(OUT, "comp2_dream_vs_real_tests.csv"))
 if rows2:
     mems = list(dict.fromkeys(r["model"] for r in rows2))
-    fig, ax = plt.subplots(figsize=(8.5, 0.82 * len(mems) + 1.5))
+    fig, ax = plt.subplots(figsize=(7.6, 0.82 * len(mems) + 1.6))
     for i, m in enumerate(mems):
         rr = {r["trained_in"]: r for r in rows2 if r["model"] == m}
         for cond, col, dy in (("real", REAL, -0.17), ("dream", DREAM, 0.17)):
@@ -232,12 +241,12 @@ if rows2:
         if jh is not None:
             ax.plot([rr["dream"]["mean"], jh], [i + 0.17, i + 0.17], ls=":", color=INDREAM, lw=1.5, zorder=1)
             ax.scatter([jh], [i + 0.17], marker="D", s=60, color=INDREAM, edgecolor="white", linewidth=1, zorder=5)
-            ax.text(jh + 18, i + 0.17, f"{jh:.0f}", ha="left", va="center", fontsize=8.5, color=INDREAM)
+            ax.text(jh + 18, i + 0.17, f"{jh:.0f}", ha="left", va="center", fontsize=11, color=INDREAM)
         t = next(t for t in t2 if t["a"].startswith(m + " "))
         ax.text(1.01, i, f"{rr['real']['mean']:.0f} vs {rr['dream']['mean']:.0f}\n{t['diff']:+.0f} {stars(t['p_holm'])}"
                 + (f"\nin its dream: {jh:.0f}" if jh is not None else ""),
-                transform=ax.get_yaxis_transform(), va="center", fontsize=9, color=TEXT)
-    ax.set_yticks(range(len(mems)), [m.replace("original ", "original\n") for m in mems], fontsize=10, color=TEXT)
+                transform=ax.get_yaxis_transform(), va="center", fontsize=11, color=TEXT)
+    ax.set_yticks(range(len(mems)), [m.replace("original ", "original\n") for m in mems], fontsize=13, color=TEXT)
     for k in range(len(mems) - 1):                     # separators between models
         ax.axhline(k + 0.5, color="#c8c8c8", lw=0.8, zorder=0)
     ax.set_ylim(len(mems) - 0.4, -0.6)
@@ -245,9 +254,11 @@ if rows2:
     ax.scatter([], [], color=REAL, s=50, label="trained in the real game")
     ax.scatter([], [], color=DREAM, s=50, label="trained in the dream")
     ax.scatter([], [], color=INDREAM, marker="D", s=40, label="dream-trained, score inside its dream")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False, fontsize=9)
-    ax.set_xlabel("Return in the CarRacing game (blue, orange: real game, green: inside the dream)", color=MUTED, fontsize=9)
-    ax.set_title("Controller trained in the real game vs in its dream", loc="center", fontsize=12, color=TEXT)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2, frameon=False, fontsize=11)
+    ax.set_xlabel("Return in the CarRacing game\n(blue, orange: real game, green: inside the dream)", color=MUTED, fontsize=12)
+    ax.tick_params(axis="x", labelsize=12)
+    better_arrow(ax)
+    ax.set_title("Controller trained in the real game vs in its dream", loc="center", fontsize=14, color=TEXT)
     fig.tight_layout(); fig.savefig(join(OUT, "fig_comp2_dream_vs_real.png"), dpi=160); plt.close(fig)
 print("\n2. dream vs real")
 for r in rows2:
