@@ -53,7 +53,7 @@ NICE = {"original": "original (MDN-RNN)", "rssm": "latent RSSM", "pixel_rssm": "
 COMP1 = ["original", "rssm", "pixel_rssm", "kvae_joint_k8_long"]
 COMP1_LABELS = {"original": "original MDN-LSTM", "rssm": "latent RSSM", "pixel_rssm": "RSSM", "kvae_joint_k8_long": "KVAE"}
 COMP3 = ["original", "lstm_diffusion", "ensemble5_lstm_mdrnn", "ssm_mdrnn"]
-COMP3_LABELS = {"original": "MDN-LSTM", "lstm_diffusion": "Diffusion-LSTM", "ensemble5_lstm_mdrnn": "ensemble\nMDN-LSTM",
+COMP3_LABELS = {"original": "MDN-LSTM", "lstm_diffusion": "Diffusion-LSTM", "ensemble5_lstm_mdrnn": "ensemble MDN-LSTM",
                 "ssm_mdrnn": "MDN-SSM"}
 
 
@@ -189,7 +189,7 @@ def fig_ranked(runs, rows, path, title, hollow_if=lambda r: False, show_run=True
     for i, r in enumerate(rows):
         strip(ax, i, np.array(list(runs[r["run"]].values())), REAL, hollow_if(r))
         ax.text(1.01, i, f"{r['mean']:.0f}", transform=ax.get_yaxis_transform(), va="center", fontsize=13, color=TEXT)
-    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" if show_run else r["model"] for r in rows], fontsize=13, color=TEXT)
+    ax.set_yticks(range(len(rows)), [f"{r['model']}\n" if show_run else r["model"].replace("ensemble ", "ensemble\n") for r in rows], fontsize=13, color=TEXT)
     for i, r in enumerate(rows):
         if show_run:
             ax.text(-0.01, i + 0.22, r["run"], transform=ax.get_yaxis_transform(), ha="right", va="center", fontsize=7.5, color=MUTED)
