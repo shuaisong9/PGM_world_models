@@ -66,12 +66,21 @@ def read_metrics(paths, key_cols):
     return merged
 
 
-# memory-model prediction quality, main comparison (in distribution), plus E7 under distribution shift
-MEM = {k[0]: v for k, v in read_metrics(sorted(glob.glob(join(RES, "memory_metrics*.csv"))), ["model"]).items()}
-for (dset, m), vals in read_metrics(sorted(glob.glob(join(RES, "exp7_ood", "results*.csv"))), ["dataset", "model"]).items():
-    if dset.startswith("ood") and "energy_score" in vals:
-        MEM.setdefault(m, {})["ood_energy_score"] = vals["energy_score"]
-METRICS = [("nll_per_dim", "NLL / dim"), ("energy_score", "energy score"), ("ood_energy_score", "energy score,\nshifted (E7)")]
+# memory-model prediction quality.
+# default ("pixel"): E9, in pixel space, the one space where every memory can be compared (VAE-based, KVAE with its own
+#   fine-tuned VAE, pixel RSSMs). "latent": the old panels, NLL / energy score on the frozen VAE's latents (E1, E7).
+PANELS = os.environ.get("PANELS", "pixel")
+if PANELS == "pixel":
+    MEM = {k[0]: v for k, v in read_metrics([join(RES, "exp9_rssm", "metrics.csv")], ["model"]).items()} \
+        if os.path.exists(join(RES, "exp9_rssm", "metrics.csv")) else {}
+    METRICS = [("pred1_mse", "pixel MSE,\n1 step ahead"), ("open_loop_h43", "pixel MSE,\n43 steps ahead"),
+               ("impute_mse_filter", "pixel MSE,\n10 hidden frames")]
+else:
+    MEM = {k[0]: v for k, v in read_metrics(sorted(glob.glob(join(RES, "memory_metrics*.csv"))), ["model"]).items()}
+    for (dset, m), vals in read_metrics(sorted(glob.glob(join(RES, "exp7_ood", "results*.csv"))), ["dataset", "model"]).items():
+        if dset.startswith("ood") and "energy_score" in vals:
+            MEM.setdefault(m, {})["ood_energy_score"] = vals["energy_score"]
+    METRICS = [("nll_per_dim", "NLL / dim"), ("energy_score", "energy score"), ("ood_energy_score", "energy score,\nshifted (E7)")]
 memory_of = lambda n: re.sub(r"_dream.*$", "", n)
 
 
@@ -157,6 +166,9 @@ for axm, (k, title) in zip(axes[1:], mets):
     for sp in ("top", "right", "left"):
         axm.spines[sp].set_visible(False)
     axm.tick_params(axis="x", labelsize=7, colors=TEXT2, labelrotation=45); axm.tick_params(axis="y", length=0)
+    if PANELS == "pixel":
+        axm.ticklabel_format(axis="x", style="sci", scilimits=(-3, 3))
+        axm.xaxis.get_offset_text().set_fontsize(7)
     present = [v for v in vals if v is not None]
     pad = 0.15 * (max(present) - min(present) + 1e-9)
     axm.set_xlim(min(present) - pad, max(present) + pad)
@@ -176,8 +188,10 @@ h = [plt.Line2D([], [], marker="o", ls="", color=REAL_C, ms=7, label="trained in
 ax.legend(handles=h, loc="lower center", bbox_to_anchor=(0.5, 1.035), ncol=2, fontsize=8, frameon=False)
 fig.suptitle("Dream-trained vs real-trained controllers, tested in the real game", fontsize=11, color=TEXT, x=0.02, ha="left")
 if mets:
-    fig.text(0.99, 0.005, "right panels: prediction quality of the controller's memory model (main comparison; E7 = distribution shift). "
-             "Hollow = dream-trained (same memory). n/a = not evaluated on the frozen VAE's latents.",
+    fig.text(0.99, 0.005, ("right panels: prediction quality of the controller's memory model, in pixel space (E9; open loop after 8 "
+             "context frames; imputation of frames 20-29 from the past). " if PANELS == "pixel" else
+             "right panels: prediction quality of the controller's memory model (main comparison; E7 = distribution shift). ")
+             + "Hollow = dream-trained (same memory). n/a = not evaluated.",
              fontsize=6.5, color=TEXT2, ha="right", va="bottom")
 fig.subplots_adjust(left=0.2, right=0.97, top=0.86, bottom=0.12)
 fig.savefig(join(OUT, "fig_dream_vs_real.png"), dpi=170)
