@@ -9,6 +9,19 @@ from models import VAE, Controller
 from models.load_memory import load_memory, load_original_mdrnn    # CHANGED
 from utils.misc import gym, transform, load_parameters, ASIZE, LSIZE, RSIZE
 
+# Gymnasium's CarRacing creates pygame.font.Font(...) on every step, which re-opens the
+# font file from disk each time (huge filesystem load on a cluster). Cache it per process.
+import functools
+import pygame
+pygame.font.init()
+_pygame_font = pygame.font.Font
+
+@functools.lru_cache(maxsize=None)
+def _cached_font(name, size):
+    return _pygame_font(name, size)
+
+pygame.font.Font = lambda name=None, size=12: _cached_font(name, size)
+
 
 class MemoryRolloutGenerator(object):
     """ Utility to generate rollouts.
