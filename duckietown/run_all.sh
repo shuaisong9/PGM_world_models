@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduces every number in RESULTS.md. Run from the repo root on branch 'duckietown'.
+# Reproduces the Duckietown results of the report. Run from the repo root.
 #   bash duckietown/run_all.sh [stage]    stage in: convert vae encode killtest memory rssm kvae lgssm evaluate all
 #   GPU=0 bash duckietown/run_all.sh kvae   (default GPU 1)
 set -euo pipefail
@@ -17,7 +17,7 @@ stage=${1:-all}
 run() { [[ $stage == all || $stage == "$1" ]]; }
 
 run convert && $PY -m duckietown.convert --src "$SRC" --dst "$DATA" --split_seed 0
-run vae && $PY trainvae.py --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --noreload --seed 123 > "$LOGS/pgm-vae.out" 2>&1
+run vae && $PY -m train.trainvae --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --noreload --seed 123 > "$LOGS/pgm-vae.out" 2>&1
 run encode && $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DATA"
 run encode && $PY -m duckietown.belief recon --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT"
 run killtest && $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$OUT" --dims all
@@ -27,21 +27,21 @@ if run probe_tiles; then for f in A B; do for s in $SEEDS; do
   $PY -m duckietown.probe --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT" --seed "$s" --tile_fold $f; done; done; fi
 if run memory; then
   for s in $SEEDS; do
-    $PY train_lstm_mdrnn.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
+    $PY -m train.train_lstm_mdrnn --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
       --noreload > "$LOGS/pgm-mdrnn-s$s.out" 2>&1 &
   done
   wait
 fi
 if run rssm; then
   for s in $SEEDS; do
-    $PY train_rssm.py --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
+    $PY -m train.train_rssm --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
       --optim adam --lr 3e-4 --clip 100 --noreload > "$LOGS/pgm-rssm-s$s.out" 2>&1 &
   done
   wait
 fi
 if run kvae; then
   for v in frozen_k8 joint_k8; do for s in $SEEDS; do
-    $PY exp8_kvae.py --logdir "$LOGDIR" --data_dir "$DATA" --variant $v --train --epochs 100 \
+    $PY -m experiments.exp8_kvae --logdir "$LOGDIR" --data_dir "$DATA" --variant $v --train --epochs 100 \
       --steps_per_epoch 600 --seed "$s" --tag "_s$s" > "$LOGS/pgm-kvae-$v-s$s.out" 2>&1 &
   done; done
   wait
