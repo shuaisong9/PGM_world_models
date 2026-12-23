@@ -22,7 +22,7 @@ Statistics are plain numpy (no scipy needed):
     95% CI of the mean by bootstrap; paired comparisons by a sign-flip permutation test on the
     per-track differences, Holm-corrected over all pairs; Spearman rank correlation for the scatter plots.
 """
-from best_runs import label
+from best_runs import label as short_label
 import argparse
 import csv
 import glob
@@ -143,7 +143,7 @@ for i, (n, b) in enumerate(zip(names, bp["boxes"])):
             ha="center", va="top", fontsize=8, color="#555")
 ax.axhline(args.solved, color="#c0392b", ls=":", lw=1.2)
 ax.text(len(names) - 0.5, args.solved + 8, f"solved ({args.solved:.0f})", color="#c0392b", fontsize=8, ha="right")
-ax.set_xticks(range(len(names))); ax.set_xticklabels([label(n) for n in names], rotation=35, ha="right", fontsize=8)
+ax.set_xticks(range(len(names))); ax.set_xticklabels([short_label(n) for n in names], rotation=35, ha="right", fontsize=8)
 ax.set_ylabel("return per test episode")
 ax.set_title("Controller return on the same test tracks (box = quartiles, ◆ = mean with 95% CI, % = episodes ≥ solved)")
 ax.set_ylim(bottom=min(d.min() for d in data) - 90)
@@ -193,8 +193,8 @@ for i in range(len(names)):
         star = "***" if P[i, j] < 0.001 else "**" if P[i, j] < 0.01 else "*" if P[i, j] < 0.05 else ""
         ax.text(j, i, f"{M[i, j]:+.0f}\n{star}", ha="center", va="center", fontsize=7,
                 color="white" if abs(M[i, j]) > 0.6 * lim else "black")
-ax.set_xticks(range(len(names))); ax.set_xticklabels([label(n) for n in names], rotation=40, ha="right", fontsize=8)
-ax.set_yticks(range(len(names))); ax.set_yticklabels([label(n) for n in names], fontsize=8)
+ax.set_xticks(range(len(names))); ax.set_xticklabels([short_label(n) for n in names], rotation=40, ha="right", fontsize=8)
+ax.set_yticks(range(len(names))); ax.set_yticklabels([short_label(n) for n in names], fontsize=8)
 ax.set_title("Mean return difference, row − column, on identical tracks\n"
              "* p<0.05, ** p<0.01, *** p<0.001 (paired permutation test, Holm-corrected)", fontsize=10)
 fig.colorbar(im, ax=ax, fraction=0.04, label="return difference")
