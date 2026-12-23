@@ -62,7 +62,7 @@ Run everything from the repo root. Python entry points run as modules (`python -
 
 **Duckietown.** Episodes are recorded in the Duckiematrix simulator by a noisy PD lane follower.
 
-**Data.** The Duckietown numbers need only the converted 64×64 episodes, which include the lane pose and wheel commands: `pgm-sim-v1-64/` (240 episodes with `split.json`: 192 train, 24 val, 24 test; 1.4 GB) and `pgm-sim-fresh-64/` (the 24 fresh test episodes; 141 MB). With them, start `duckietown/run_all.sh` at the `vae` stage, and no simulator is needed. They are not public yet. The raw episodes (7.2 GB) are only needed to redo the conversion.
+**Data.** The Duckietown numbers need only the converted 64×64 episodes, which include the lane pose and wheel commands: `pgm-sim-v1-64/` (240 episodes with `split.json`: 192 train, 24 val, 24 test; 1.4 GB) and `pgm-sim-fresh-64/` (the 24 fresh test episodes; 141 MB). With them, start `duckietown/run_all.sh` at the `vae` stage, and no simulator is needed. They are not public yet. `duckietown/samples/` holds 7 of these episodes (14 MB) in the same format, enough to check that the pipeline runs: point `DATA` and `FRESH` at `duckietown/samples/pgm-sim-v1-64` and `duckietown/samples/pgm-sim-fresh-64`. The raw episodes (7.2 GB) are only needed to redo the conversion.
 
 **Simulator setup.** Collection needs the Duckiematrix simulator running in gym (lock-step) mode at dt = 0.1 s (10 Hz):
 
@@ -87,4 +87,14 @@ for s in convert vae encode memory rssm kvae lgssm fresh kvae_encode evaluate_fr
 
 ## Layout
 
-`models/` memories, VAE and controller · `data/` rollouts and loaders · `train/` training scripts · `evaluation/` controller and memory tests · `experiments/` memory experiments · `analysis/` tables and figures · `duckietown/` Duckietown pipeline · `scripts/` Slurm jobs and the seeded CarRacing reruns · `tests/` unit tests
+| Folder | Contents |
+|---|---|
+| `models/` | memories, VAE and controller |
+| `data/` | rollouts and loaders |
+| `train/` | training scripts |
+| `evaluation/` | controller and memory tests |
+| `experiments/` | memory experiments |
+| `analysis/` | tables and figures |
+| `duckietown/` | Duckietown pipeline; `duckietown/samples/` holds a few converted episodes for testing |
+| `scripts/` | Slurm jobs and the seeded CarRacing reruns |
+| `tests/` | unit tests |
