@@ -15,6 +15,8 @@ We test this in CarRacing, where we can measure control, and in a Duckietown sim
 
 The code builds on [ctallec/world-models](https://github.com/ctallec/world-models).
 
+---
+
 ## Results
 
 ### CarRacing
@@ -42,6 +44,8 @@ We withhold half of the camera frames, in blackouts of 1 s on average, and read 
 
 Joint training helps: KVAE V+M has the lowest heading error, 0.58° against 0.80° for the same model on a frozen VAE. An explicit belief gives no consistent advantage. The MDN-LSTM is within 0.08° of the best, and the latent RSSM and LGSSM do worse than predicting the pose from the wheel commands alone (1.15°).
 
+---
+
 ## Reproducing
 
 ```bash
@@ -49,22 +53,61 @@ pip install -r requirements.txt                 # CarRacing
 pip install -r requirements-duckietown.lock     # pinned environment used for Duckietown
 ```
 
-Run everything from the repo root. Python entry points run as modules (`python -m train.trainvae ...`). On a headless machine, set `SDL_VIDEODRIVER=dummy` or wrap commands in `xvfb-run -a`.
+Run everything from the repo root. Scripts run as modules, for example `python -m train.trainvae`. On a machine without a display, set `SDL_VIDEODRIVER=dummy` or use `xvfb-run -a`.
 
-**CarRacing.** Slurm jobs in `scripts/slurm/`, submitted from the repo root with `sbatch scripts/slurm/<job>`:
+### CarRacing
 
-1. Data, VAE, original memory: `1_generate_data.sh`, `2_train_vae.sh`, `3_train_mdrnn.sh`
-2. Other memories: `3_train_rssm.sh` (latent RSSM), `exp9_train.sh` (RSSM V+M), `exp8_train_long.sh` (KVAE V+M), and `3_train_{lstm,ssm}_{mdrnn,diffusion}.sh` and `3_train_ensemble.sh` for the backbone and head variants
-3. Controllers: `MEMORY=<name> sbatch scripts/slurm/4_train_controller_memory.sh`, then `8_eval_controllers.sh`
-4. Dream controllers: `9_train_reward_head.sh`, `10_train_controller_dream.sh`, `11_eval_dream.sh`
-5. Prediction error: `python -m experiments.exp9_rssm --logdir exp_dir --eval --rolling`, then `python -m analysis.fig_prediction`
-6. Tables: `python -m analysis.controller_analysis`
+#### Without Slurm
 
-**Duckietown.** Episodes are recorded in the Duckiematrix simulator by a noisy PD lane follower.
+The original World Models pipeline, from data to a tested controller. The report used 10,000 rollouts.
 
-**Data.** The Duckietown numbers need only the converted 64×64 episodes, which include the lane pose and wheel commands: `pgm-sim-v1-64/` (240 episodes with `split.json`: 192 train, 24 val, 24 test; 1.4 GB) and `pgm-sim-fresh-64/` (the 24 fresh test episodes; 141 MB). With them, start `duckietown/run_all.sh` at the `vae` stage, and no simulator is needed. They are not public yet. `duckietown/samples/` holds 7 of these episodes (14 MB) in the same format, enough to check that the pipeline runs: point `DATA` and `FRESH` at `duckietown/samples/pgm-sim-v1-64` and `duckietown/samples/pgm-sim-fresh-64`. The raw episodes (7.2 GB) are only needed to redo the conversion.
+```bash
+python data/generation_script.py --rollouts 1000 --rootdir datasets/carracing --threads 8
+python -m train.trainvae --logdir exp_dir
+python -m train.trainmdrnn --logdir exp_dir
+xvfb-run -a python -m train.traincontroller --logdir exp_dir --n-samples 4 --pop-size 4 --target-return 950
+xvfb-run -a python -m evaluation.test_controller --logdir exp_dir
+```
 
-**Simulator setup.** Collection needs the Duckiematrix simulator running in gym (lock-step) mode at dt = 0.1 s (10 Hz):
+#### With Slurm
+
+Our experiments are jobs in `scripts/slurm/`. Submit them from the repo root with `sbatch scripts/slurm/<job>`.
+
+The jobs are set up for the Mila cluster: partition `long`, W&B account `dionessa`, and a packed environment in `~/scratch/envs/pgm-env.tar.gz`. Change those lines on another cluster.
+
+| Step | Jobs |
+|---|---|
+| Data, VAE, original memory | `1_generate_data.sh`, `2_train_vae.sh`, `3_train_mdrnn.sh` |
+| Other memories | `3_train_rssm.sh` (latent RSSM), `exp9_train.sh` (RSSM V+M), `exp8_train_long.sh` (KVAE V+M), `submit_memories.sh` (variants) |
+| Controllers | `MEMORY=<name> sbatch scripts/slurm/4_train_controller_memory.sh` |
+| KVAE controller | `python -m evaluation.export_kvae_memory --variant joint_k8_long`, then `4_train_controller_kvae_joint.sh` |
+| Test all controllers | `8_eval_controllers.sh` |
+| Dream controllers | `9_train_reward_head.sh`, `10_train_controller_dream.sh`, `11_eval_dream.sh` |
+| Prediction error | `python -m experiments.exp9_rssm --logdir exp_dir --eval --rolling`, then `python -m analysis.fig_prediction` |
+| Tables | `python -m analysis.controller_analysis` |
+
+### Duckietown
+
+#### Data
+
+The results need only the converted 64×64 episodes. They include the lane pose and wheel commands.
+
+- `pgm-sim-v1-64/`: 240 episodes (192 train, 24 val, 24 test, listed in `split.json`), 1.4 GB.
+- `pgm-sim-fresh-64/`: the 24 fresh test episodes, 141 MB.
+
+These are not public yet. To check that the pipeline runs, `duckietown/samples/` has 7 episodes (14 MB) in the same format.
+
+#### Pipeline
+
+```bash
+for s in vae encode memory rssm kvae lgssm fresh kvae_encode evaluate_fresh; do bash duckietown/run_all.sh $s; done
+```
+
+`DATA` and `FRESH` set the two data folders. For the samples, use `duckietown/samples/pgm-sim-v1-64` and `duckietown/samples/pgm-sim-fresh-64`. To start from raw episodes instead, run the `convert` stage first.
+
+#### Collecting new data
+
+Only needed to record new episodes. Collection uses the Duckiematrix simulator in gym (lock-step) mode at 10 Hz:
 
 - Engine image `dt-duckiematrix:ente-amd64` and renderer 0.15.0, started with `dts matrix run --standalone --gym -t 0.1`.
 - The renderer needs a real display; we ran it on a desktop session, not under Xvfb.
@@ -72,18 +115,12 @@ Run everything from the repo root. Python entry points run as modules (`python -
 - Run the collector with `python -I` so this repo's `duckietown/` folder doesn't shadow the Duckietown SDK.
 - On our machine the simulator ran at about 12 steps/s, and replays were deterministic.
 
-Then collect:
-
 ```bash
 python -I duckietown/collect.py --out ~/duckietown/data/pgm-sim-v1 --frames 120000              # 240 episodes
 python -I duckietown/collect.py --out ~/duckietown/data/pgm-sim-fresh --frames 12000 --seed 1   # 24 fresh test episodes
 ```
 
-Everything after collection runs in stages. Starting from the converted data, drop `convert`; `fresh` then only encodes:
-
-```bash
-for s in convert vae encode memory rssm kvae lgssm fresh kvae_encode evaluate_fresh; do bash duckietown/run_all.sh $s; done
-```
+---
 
 ## Layout
 
