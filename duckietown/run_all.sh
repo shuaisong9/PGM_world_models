@@ -17,7 +17,7 @@ stage=${1:-all}
 run() { [[ $stage == all || $stage == "$1" ]]; }
 
 run convert && $PY -m duckietown.convert --src "$SRC" --dst "$DATA" --split_seed 0
-run vae && $PY -m train.trainvae --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --noreload --seed 123 > "$LOGS/pgm-vae.out" 2>&1
+run vae && $PY -m train.trainvae --logdir "$LOGDIR" --data_dir "$DATA" --epochs 100 --noreload --seed 123 --no_flip --buffer_size 1000 > "$LOGS/pgm-vae.out" 2>&1
 run encode && $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$DATA"
 run encode && $PY -m duckietown.belief recon --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT"
 run killtest && $PY -m duckietown.belief killtest --logdir "$LOGDIR" --out "$OUT" --dims all
@@ -27,14 +27,14 @@ if run probe_tiles; then for f in A B; do for s in $SEEDS; do
   $PY -m duckietown.probe --logdir "$LOGDIR" --data_dir "$DATA" --out "$OUT" --seed "$s" --tile_fold $f; done; done; fi
 if run memory; then
   for s in $SEEDS; do
-    $PY -m train.train_lstm_mdrnn --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
+    $PY -m train.train_lstm_mdrnn --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" --buffer_size 1000 \
       --noreload > "$LOGS/pgm-mdrnn-s$s.out" 2>&1 &
   done
   wait
 fi
 if run rssm; then
   for s in $SEEDS; do
-    $PY -m train.train_rssm --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" \
+    $PY -m train.train_rssm --logdir "$LOGDIR" --data_dir "$DATA" --steps $STEPS --seed "$s" --tag "_s$s" --buffer_size 1000 \
       --optim adam --lr 3e-4 --clip 100 --noreload > "$LOGS/pgm-rssm-s$s.out" 2>&1 &
   done
   wait
@@ -58,7 +58,7 @@ if run evaluate; then
       --readout $ro --dims $dims --burst_len $b
   done; done; done
 fi
-# new test episodes (pgm_collect.py --seed 1), evaluated once; BELIEFS limits the models, e.g. before the KVAEs finish
+# new test episodes (duckietown/collect.py --seed 1), evaluated once; BELIEFS limits the models, e.g. before the KVAEs finish
 FRESH_SRC=${FRESH_SRC:-$HOME/duckietown/data/pgm-sim-fresh}
 FRESH=${FRESH:-$HOME/duckietown/data/pgm-sim-fresh-64}
 FRESH_OUT=${FRESH_OUT:-$HOME/duckietown/results/pgm-2026-12-19}

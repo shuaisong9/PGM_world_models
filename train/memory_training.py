@@ -59,8 +59,9 @@ def common_parser(description):
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--steps', type=int, default=0,
                         help="total gradient steps (overrides --epochs); same budget for every memory model")
-    parser.add_argument('--buffer_size', type=int, default=1000,
-                        help="files per buffer; >= #train files makes one epoch one full pass")
+    parser.add_argument('--buffer_size', type=int, default=None,
+                        help="files per buffer, train and val (default: 30 train / 10 val, as the original); "
+                             ">= #train files makes one epoch one full pass")
     parser.add_argument('--latent_cache', type=str, default='',
                         help="dir from data.latent_cache: train on cached VAE posteriors instead of frames")
     return parser
@@ -113,9 +114,10 @@ def run(model_cls, model_name, model_kwargs, run_name, args):
     transform = transforms.Lambda(lambda x: np.transpose(x, (0, 3, 1, 2)) / 255)
 
     def dataset(split):
+        buffer_size = args.buffer_size or {"train": 30, "val": 10}[split]
         if args.latent_cache:
-            return LatentSequenceDataset(args.latent_cache, SEQ_LEN, buffer_size=args.buffer_size, split=split)
-        return RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=args.buffer_size, split=split)
+            return LatentSequenceDataset(args.latent_cache, SEQ_LEN, buffer_size=buffer_size, split=split)
+        return RolloutSequenceDataset(args.data_dir, SEQ_LEN, transform, buffer_size=buffer_size, split=split)
 
     if args.latent_cache:
         with open(join(args.latent_cache, 'meta.json')) as fh:

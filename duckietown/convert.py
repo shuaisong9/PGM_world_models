@@ -1,6 +1,6 @@
 """Convert Duckiematrix rollouts (pgm-sim-v1) to the repo's rollout format.
 
-Source convention (pgm_collect.py): obs[t], d[t], phi[t] are recorded, then a[t] is executed,
+Source convention (duckietown/collect.py): obs[t], d[t], phi[t] are recorded, then a[t] is executed,
 giving rewards[t], terminals[t] and obs[t+1].
 Repo convention (data/carracing.py, data/loaders.py): observations[t] is the result of
 actions[t]; the loader pairs (observations[t], actions[t+1]) -> observations[t+1].

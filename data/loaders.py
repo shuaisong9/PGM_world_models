@@ -1,5 +1,7 @@
 """ Some data loading utilities """
 from bisect import bisect
+from os import listdir
+from os.path import exists, join, isdir
 from data.split import split_files
 from tqdm import tqdm
 import torch
@@ -8,9 +10,23 @@ import numpy as np
 
 class _RolloutDataset(torch.utils.data.Dataset): # pylint: disable=too-few-public-methods
     def __init__(self, root, transform, buffer_size=200, train=True, split=None): # pylint: disable=too-many-arguments
-        """split in {'train', 'val', 'test'}; if None, train=True -> 'train', train=False -> 'val'."""
+        """With <root>/split.json, split in {'train', 'val', 'test'} (None: train=True -> 'train', train=False -> 'val').
+        Without it, the original rule: the last 600 files are held out, and split 'val' or 'test' selects them."""
         self._transform = transform
-        self._files = split_files(root, split or ("train" if train else "val"))
+        if exists(join(root, "split.json")):
+            self._files = split_files(root, split or ("train" if train else "val"))
+        else:
+            if split is not None:
+                train = split == "train"
+            self._files = [
+                join(root, sd, ssd)
+                for sd in listdir(root) if isdir(join(root, sd))
+                for ssd in listdir(join(root, sd))]
+
+            if train:
+                self._files = self._files[:-600]
+            else:
+                self._files = self._files[-600:]
 
         self._cum_size = None
         self._buffer = None

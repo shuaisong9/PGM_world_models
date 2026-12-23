@@ -33,8 +33,10 @@ parser.add_argument('--nosamples', action='store_true',
                     help='Does not save samples during training if specified')
 parser.add_argument('--data_dir', type=str, default='datasets/carracing')
 parser.add_argument('--seed', type=int, default=123)
-parser.add_argument('--buffer_size', type=int, default=1000,
+parser.add_argument('--buffer_size', type=int, default=200,
                     help='files per buffer; >= #train files makes one epoch one full pass')
+parser.add_argument('--no_flip', action='store_true',
+                    help='no random horizontal flip (Duckietown: mirroring a lane image flips the sign of the lane offset)')
 parser.add_argument('--num_workers', type=int, default=8)
 
 
@@ -54,7 +56,7 @@ device = torch.device("cuda" if cuda else "cpu")
 transform_train = transforms.Compose([
     transforms.ToPILImage(),
     transforms.Resize((RED_SIZE, RED_SIZE)),
-    # no RandomHorizontalFlip: mirroring a lane image flips the sign of the lane offset
+    *([] if args.no_flip else [transforms.RandomHorizontalFlip()]),
     transforms.ToTensor(),
 ])
 
