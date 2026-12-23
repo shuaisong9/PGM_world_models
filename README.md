@@ -21,28 +21,28 @@ The code builds on [ctallec/world-models](https://github.com/ctallec/world-model
 
 ### CarRacing
 
-One linear controller, trained with CMA-ES, on top of each memory. Returns are on 100 held-out tracks, with 95% CIs; one training run per memory. "V+M" means the vision model is trained jointly with the dynamics.
+In CarRacing we ask two things of each memory: how well it predicts the next frames, and how well a car drives when its controller sees the memory's state. The controller is the same simple linear one for every memory, trained with CMA-ES. We train it two ways: in the real game, and inside the memory's own imagined game (its "dream"). Driving scores are averaged over the same 100 unseen tracks, with 95% confidence intervals. Each memory was trained once. "V+M" means the image encoder was trained together with the dynamics instead of on its own.
 
-| Memory | pixel MSE ×10³ at t+1 / t+10 / t+20 | real-trained return | dream-trained return |
+| Memory | prediction error (pixel MSE ×10³) 1 / 10 / 20 frames ahead | score, trained in the real game | score, trained in the dream |
 |---|---|---|---|
 | MDN-LSTM (original) | 0.78 / 1.01 / 1.30 | **839** [813, 862] | 28 [15, 42] |
 | latent RSSM | 1.19 / 2.40 / 3.54 | 501 [469, 533] | −93 |
 | RSSM V+M | **0.41 / 0.50 / 0.63** | 495 [452, 536] | −60 |
 | KVAE V+M | 0.73 / 1.09 / 1.63 | 345 [304, 384] | −82 |
 
-The best predictor, RSSM V+M, yields a controller 344 points below the MDN-LSTM. Every dream-trained controller does well in its own dream and fails in the real game. Swapping the memory backbone (LSTM or Mamba) and head (MDN or diffusion), and ensembling, gives 443 to 827 under one shared training pipeline.
+The memory that predicts best, RSSM V+M, does not drive best: its car scores 344 points below the original MDN-LSTM. A better world model did not give a better driver. Training in the dream fails for every memory. Each controller scores well inside its own dream but fails in the real game: it learns behaviour that the dream rewards and the real game does not. Swapping the original memory's parts (an LSTM or a Mamba backbone, a mixture or a diffusion output) and training ensembles gives scores from 443 to 827.
 
 ### Duckietown
 
 ![Open-loop prediction in Duckietown](docs/img/report/duckietown_openloop.gif)
 
-*Each model watches the start of a test episode, then predicts from the wheel commands alone. Labels in the animation: V+M (LSTM + MDN) is the MDN-LSTM, RSSM is the latent RSSM, KVAE frozen VAE is the latent KVAE, KVAE joint VAE is the KVAE V+M.*
+*Each model watches the start of a test episode, then has to imagine the road from the wheel commands alone. Labels in the animation: V+M (LSTM + MDN) is the MDN-LSTM, RSSM is the latent RSSM, KVAE frozen VAE is the latent KVAE, KVAE joint VAE is the KVAE V+M.*
 
-We withhold half of the camera frames, in blackouts of 1 s on average, and read the lane heading out of each memory's state. Training: 192 episodes; test: 24 new episodes; 3 seeds.
+CarRacing can't tell us what a memory actually believes, because the game never reveals the car's true position. The Duckietown simulator does: it records where the robot sits in its lane (its offset and heading) at every frame. So we drop half of the camera frames, in blackouts of about one second, and check how well each memory still knows the robot's heading. A memory with a real belief should keep track of the robot while the camera is dark. We trained on 192 episodes, tested on 24 new ones, and used 3 seeds.
 
 ![Heading error under missing frames](docs/img/report/duckietown_prediction_and_error.png)
 
-Joint training helps: KVAE V+M has the lowest heading error, 0.58° against 0.80° for the same model on a frozen VAE. An explicit belief gives no consistent advantage. The MDN-LSTM is within 0.08° of the best, and the latent RSSM and LGSSM do worse than predicting the pose from the wheel commands alone (1.15°).
+Training the image encoder together with the dynamics helps here too. The KVAE V+M tracks the heading best, to 0.58°, while the same model on a separately trained encoder gets 0.80°. Keeping an explicit belief does not help by itself, though. The original MDN-LSTM is only 0.08° behind the best, and two belief models, the latent RSSM and the LGSSM, do worse than guessing the heading from the wheel commands alone, with no camera at all (1.15°).
 
 ---
 
