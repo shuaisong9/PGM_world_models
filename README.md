@@ -62,6 +62,8 @@ Run everything from the repo root. Python entry points run as modules (`python -
 
 **Duckietown.** Episodes are recorded in the Duckiematrix simulator by a noisy PD lane follower.
 
+**Data.** The Duckietown numbers need only the converted 64×64 episodes, which include the lane pose and wheel commands: `pgm-sim-v1-64/` (240 episodes with `split.json`: 192 train, 24 val, 24 test; 1.4 GB) and `pgm-sim-fresh-64/` (the 24 fresh test episodes; 141 MB). With them, start `duckietown/run_all.sh` at the `vae` stage, and no simulator is needed. They are not public yet. The raw episodes (7.2 GB) are only needed to redo the conversion.
+
 **Simulator setup.** Collection needs the Duckiematrix simulator running in gym (lock-step) mode at dt = 0.1 s (10 Hz):
 
 - Engine image `dt-duckiematrix:ente-amd64` and renderer 0.15.0, started with `dts matrix run --standalone --gym -t 0.1`.
@@ -77,7 +79,7 @@ python -I duckietown/collect.py --out ~/duckietown/data/pgm-sim-v1 --frames 1200
 python -I duckietown/collect.py --out ~/duckietown/data/pgm-sim-fresh --frames 12000 --seed 1   # 24 fresh test episodes
 ```
 
-Everything after collection runs in stages:
+Everything after collection runs in stages. Starting from the converted data, drop `convert`; `fresh` then only encodes:
 
 ```bash
 for s in convert vae encode memory rssm kvae lgssm fresh kvae_encode evaluate_fresh; do bash duckietown/run_all.sh $s; done
