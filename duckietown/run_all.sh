@@ -64,7 +64,7 @@ FRESH=${FRESH:-$HOME/duckietown/data/pgm-sim-fresh-64}
 FRESH_OUT=${FRESH_OUT:-$HOME/duckietown/results/pgm-2026-12-19}
 BELIEFS=${BELIEFS:-V_hold V+M LGSSM_KF RSSM KVAE_frozen KVAE_joint}
 if run fresh; then
-  $PY -m duckietown.convert --src "$FRESH_SRC" --dst "$FRESH" --all_test
+  [[ -f "$FRESH/split.json" ]] || $PY -m duckietown.convert --src "$FRESH_SRC" --dst "$FRESH" --all_test
   $PY -m duckietown.belief encode --logdir "$LOGDIR" --data_dir "$FRESH" --prefix fresh/
 fi
 if run kvae_encode; then for s in $SEEDS; do
