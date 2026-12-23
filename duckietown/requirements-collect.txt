@@ -1,0 +1,6 @@
+duckietown-messages==0.1.2
+duckietown-sdk @ git+https://github.com/duckietown/duckietown-sdk@f4a5e06d3b0c288fc7ede65e7dd86fcefd055819
+gym-duckiematrix @ git+https://github.com/duckietown/gym-duckiematrix@1334ba56fc311654486efeb33caf3db256296e85
+gymnasium==1.4.0
+numpy==2.5.5
+PyTurboJPEG==1.8.3
