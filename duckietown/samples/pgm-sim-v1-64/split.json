@@ -1,0 +1,26 @@
+{
+ "train": [
+  "rollouts/rollout_0004.npz",
+  "rollouts/rollout_0000.npz",
+  "rollouts/rollout_0014.npz",
+  "rollouts/rollout_0001.npz"
+ ],
+ "val": [
+  "rollouts/rollout_0026.npz"
+ ],
+ "test": [
+  "rollouts/rollout_0007.npz"
+ ],
+ "meta": {
+  "split_seed": 0,
+  "src": "sample of pgm-sim-v1",
+  "sigma": {
+   "rollouts/rollout_0004.npz": 0.0,
+   "rollouts/rollout_0000.npz": 0.10000000149011612,
+   "rollouts/rollout_0014.npz": 0.20000000298023224,
+   "rollouts/rollout_0001.npz": 0.30000001192092896,
+   "rollouts/rollout_0026.npz": 0.0,
+   "rollouts/rollout_0007.npz": 0.30000001192092896
+  }
+ }
+}

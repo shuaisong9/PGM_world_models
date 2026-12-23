@@ -1,6 +1,13 @@
 """
 Training a linear controller on latent + recurrent state
-with CMAES.
+with CMAES, using any memory model variant.
+
+Copy of traincontroller.py (which is left untouched).
+Lines that differ from the original are marked with # CHANGED.
+    python -m train.traincontroller_memory --logdir exp_dir --memory original ...
+    python -m train.traincontroller_memory --logdir exp_dir --memory ssm_mdrnn ...
+--memory original uses exp_dir/mdrnn/, anything else exp_dir/memory/<memory>/.
+The controller is saved to exp_dir/ctrl_<memory>/, never to exp_dir/ctrl/.
 
 This is a bit complex. num_workers slave threads are launched
 to process a queue filled with parameters to be evaluated.
@@ -16,7 +23,8 @@ import cma
 from models import Controller
 from tqdm import tqdm
 import numpy as np
-from utils.misc import RolloutGenerator, ASIZE, RSIZE, LSIZE
+from utils.misc import ASIZE, RSIZE, LSIZE
+from utils.misc_memory import MemoryRolloutGenerator    # CHANGED
 from utils.misc import load_parameters
 from utils.misc import flatten_parameters
 
@@ -32,7 +40,41 @@ parser.add_argument('--display', action='store_true', help="Use progress bars if
                     "specified.")
 parser.add_argument('--max-workers', type=int, help='Maximum number of workers.',
                     default=32)
+parser.add_argument('--memory', type=str, default='original',          # CHANGED
+                    help="'original' (exp_dir/mdrnn) or a folder name in exp_dir/memory/")
+parser.add_argument('--max-generations', type=int, default=0,             # CHANGED
+                    help="stop after this many generations in total (0 = no limit, as the original)")
+parser.add_argument('--seed', type=int, default=None,
+                    help="seed for numpy, torch and CMA-ES (default: unseeded, as the original); tracks stay random")
+parser.add_argument('--ctrl-name', type=str, default=None,                  # CHANGED
+                    help="controller folder ctrl_<ctrl-name> (default: the memory name)")
+parser.add_argument('--standardize', action='store_true',                    # CHANGED
+                    help="CMA-ES searches the weights of a controller on STANDARDISED inputs (x - mean) / std, "
+                         "with mean / std of [z; h] measured on a few real episodes; the saved best.tar holds the "
+                         "equivalent plain weights, so testing is unchanged")
+parser.add_argument('--fresh', action='store_true',                       # CHANGED
+                    help="ignore ctrl_<memory>/cma_state.pkl and restart CMA-ES from best.tar (old behaviour)")
 args = parser.parse_args()
+CTRL = args.ctrl_name or args.memory                                           # CHANGED
+if args.seed is not None:
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+
+# CHANGED: the full CMA-ES state is saved every 3 generations to ctrl_<memory>/cma_state.pkl, so a
+# preempted / requeued / resubmitted job CONTINUES (same sigma, same generation count, same wandb run)
+# instead of restarting CMA-ES from best.tar with sigma 0.1.
+import pickle
+cma_file = join(args.logdir, 'ctrl_' + CTRL, 'cma_state.pkl')
+resume = None
+if exists(cma_file) and not args.fresh:
+    with open(cma_file, 'rb') as fh:
+        resume = pickle.load(fh)
+
+import wandb
+if resume is not None and resume.get('wandb_id'):
+    wandb.init(config=vars(args), id=resume['wandb_id'], resume='allow')
+else:
+    wandb.init(config=vars(args))
 
 # Max number of workers. M
 
@@ -43,7 +85,7 @@ num_workers = min(args.max_workers, n_samples * pop_size)
 time_limit = 1000
 
 # create tmp dir if non existent and clean it if existent
-tmp_dir = join(args.logdir, 'tmp')
+tmp_dir = join(args.logdir, 'tmp_' + CTRL)    # CHANGED
 if not exists(tmp_dir):
     mkdir(tmp_dir)
 else:
@@ -51,9 +93,54 @@ else:
         unlink(join(tmp_dir, fname))
 
 # create ctrl dir if non exitent
-ctrl_dir = join(args.logdir, 'ctrl')
+ctrl_dir = join(args.logdir, 'ctrl_' + CTRL)    # CHANGED
 if not exists(ctrl_dir):
     mkdir(ctrl_dir)
+
+
+# CHANGED: input standardisation. The search runs on weights W_n of a controller a = W_n (x - m) / s + b_n; before a
+# rollout (and when saving) they are folded into plain weights W = W_n / s, b = b_n - W m, so the rollout code, best.tar
+# and eval_controllers.py are unchanged. m, s = mean / std of x = [z; h] over a few real episodes, driven by this
+# memory's existing controller (ctrl_<memory>/best.tar), saved once in ctrl_<CTRL>/input_stats.npz.
+STATS = None
+if args.standardize:
+    stats_file = join(ctrl_dir, 'input_stats.npz')
+    if not exists(stats_file):
+        from utils.misc import transform
+        print("Measuring the controller-input statistics on 5 real episodes...")
+        dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        with torch.no_grad():
+            g = MemoryRolloutGenerator(args.logdir, dev, time_limit, args.memory)
+            feats = []
+            for ep in range(5):
+                obs, _ = g.env.reset(seed=300000 + ep)
+                hid = g.mdrnn.initial_state(1, dev)
+                for t in range(time_limit):
+                    x = transform(obs).unsqueeze(0).to(dev)
+                    _, mu, _ = g.vae(x)
+                    feats.append(torch.cat([mu, hid[0]], 1).squeeze(0).float().cpu().numpy())
+                    a, hid = g.get_action_and_transition(x, hid)
+                    obs, _, term, trunc, _ = g.env.step(a)
+                    if term or trunc:
+                        break
+            g.env.close()
+        F = np.array(feats)
+        np.savez(stats_file, mean=F.mean(0), std=np.maximum(F.std(0), 1e-3), n=len(F))
+    st_ = np.load(stats_file)
+    STATS = (st_['mean'], st_['std'])
+    print("standardised inputs: |mean| {:.3g}, std from {:.3g} to {:.3g}".format(
+        np.abs(STATS[0]).mean(), STATS[1].min(), STATS[1].max()))
+
+
+def fold(params):
+    """search-space parameters -> plain controller parameters (identity without --standardize)"""
+    if STATS is None:
+        return params
+    m, s = STATS
+    D = m.shape[0]
+    Wn, bn = params[:ASIZE * D].reshape(ASIZE, D), params[ASIZE * D:]
+    W = Wn / s
+    return np.concatenate([W.ravel(), bn - W @ m])
 
 
 ################################################################################
@@ -90,7 +177,7 @@ def slave_routine(p_queue, r_queue, e_queue, p_index):
     sys.stderr = open(join(tmp_dir, str(getpid()) + '.err'), 'a')
 
     with torch.no_grad():
-        r_gen = RolloutGenerator(args.logdir, device, time_limit)
+        r_gen = MemoryRolloutGenerator(args.logdir, device, time_limit, args.memory)    # CHANGED
 
         while e_queue.empty():
             if p_queue.empty():
@@ -130,7 +217,7 @@ def evaluate(solutions, results, rollouts=100):
     restimates = []
 
     for s_id in range(rollouts):
-        p_queue.put((s_id, best_guess))
+        p_queue.put((s_id, fold(best_guess)))
 
     print("Evaluating...")
     for _ in tqdm(range(rollouts)):
@@ -149,19 +236,26 @@ controller = Controller(LSIZE, RSIZE, ASIZE)  # dummy instance
 cur_best = None
 ctrl_file = join(ctrl_dir, 'best.tar')
 print("Attempting to load previous best...")
-if exists(ctrl_file):
-    state = torch.load(ctrl_file, map_location={'cuda:0': 'cpu'})
+if exists(ctrl_file) and STATS is None:     # CHANGED: a standardised run starts from its own search space
+    state = torch.load(ctrl_file, map_location={'cuda:0': 'cpu'}, weights_only=False)
     cur_best = - state['reward']
     controller.load_state_dict(state['state_dict'])
     print("Previous best was {}...".format(-cur_best))
 
 parameters = controller.parameters()
 es = cma.CMAEvolutionStrategy(flatten_parameters(parameters), 0.1,
-                              {'popsize': pop_size})
+                              {'popsize': pop_size, **({'seed': args.seed + 1} if args.seed is not None else {})})
 
 epoch = 0
 log_step = 3
+if resume is not None:                                                   # CHANGED
+    es, epoch, cur_best = resume['es'], resume['generation'] + 1, resume['cur_best']
+    print("Continuing CMA-ES from generation {} (sigma {:.4g}, best {})".format(
+        resume['generation'], es.sigma, None if cur_best is None else -cur_best))
 while not es.stop():
+    if args.max_generations and epoch >= args.max_generations:              # CHANGED
+        print("Reached max generations ({}), stopping...".format(args.max_generations))
+        break
     if cur_best is not None and - cur_best > args.target_return:
         print("Already better than target, breaking...")
         break
@@ -172,7 +266,7 @@ while not es.stop():
     # push parameters to queue
     for s_id, s in enumerate(solutions):
         for _ in range(n_samples):
-            p_queue.put((s_id, s))
+            p_queue.put((s_id, fold(s)))
 
     # retrieve results
     if args.display:
@@ -188,16 +282,21 @@ while not es.stop():
         pbar.close()
 
     es.tell(solutions, r_list)
+    returns = -np.array(r_list)  # CMA-ES minimizes, so r_list holds negated returns
+    wandb.log({"generation": epoch, "return/mean": returns.mean(),
+               "return/max": returns.max(), "return/min": returns.min(),
+               "cma/sigma": es.sigma}, step=epoch)
     es.disp()
 
     # evaluation and saving
     if epoch % log_step == log_step - 1:
         best_params, best, std_best = evaluate(solutions, r_list)
+        wandb.log({"eval/return": -best, "eval/std": std_best}, step=epoch)
         print("Current evaluation: {}".format(best))
         if not cur_best or cur_best > best:
             cur_best = best
             print("Saving new best with value {}+-{}...".format(-cur_best, std_best))
-            load_parameters(best_params, controller)
+            load_parameters(fold(best_params), controller)
             torch.save(
                 {'epoch': epoch,
                  'reward': - cur_best,
@@ -207,8 +306,14 @@ while not es.stop():
             print("Terminating controller training with value {}...".format(best))
             break
 
+    if epoch % log_step == log_step - 1:                                   # CHANGED: ~12 MB, every 3 gens
+        with open(cma_file + '.tmp', 'wb') as fh:
+            pickle.dump({'es': es, 'generation': epoch, 'cur_best': cur_best,
+                         'wandb_id': wandb.run.id if wandb.run else None}, fh)
+        import os; os.replace(cma_file + '.tmp', cma_file)
 
     epoch += 1
 
 es.result_pretty()
+wandb.finish()
 e_queue.put('EOP')

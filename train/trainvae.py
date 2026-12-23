@@ -2,7 +2,9 @@
 import argparse
 from os.path import join, exists
 from os import mkdir
+import os
 
+from tqdm import tqdm
 import torch
 import torch.utils.data
 from torch import optim
@@ -29,23 +31,32 @@ parser.add_argument('--noreload', action='store_true',
                     help='Best model is not reloaded if specified')
 parser.add_argument('--nosamples', action='store_true',
                     help='Does not save samples during training if specified')
+parser.add_argument('--data_dir', type=str, default='datasets/carracing')
+parser.add_argument('--seed', type=int, default=123)
+parser.add_argument('--buffer_size', type=int, default=200,
+                    help='files per buffer; >= #train files makes one epoch one full pass')
+parser.add_argument('--no_flip', action='store_true',
+                    help='no random horizontal flip (Duckietown: mirroring a lane image flips the sign of the lane offset)')
+parser.add_argument('--num_workers', type=int, default=8)
 
 
 args = parser.parse_args()
+
+from utils.runlog import log_run, seed_everything
+import wandb
+wandb.init(config=vars(args))
 cuda = torch.cuda.is_available()
 
-
-torch.manual_seed(123)
-# Fix numeric divergence due to bug in Cudnn
-torch.backends.cudnn.benchmark = True
+seed_everything(args.seed)
+torch.backends.cudnn.benchmark = False   # deterministic conv algorithm choice
+torch.backends.cudnn.deterministic = True
 
 device = torch.device("cuda" if cuda else "cpu")
-
 
 transform_train = transforms.Compose([
     transforms.ToPILImage(),
     transforms.Resize((RED_SIZE, RED_SIZE)),
-    transforms.RandomHorizontalFlip(),
+    *([] if args.no_flip else [transforms.RandomHorizontalFlip()]),
     transforms.ToTensor(),
 ])
 
@@ -55,14 +66,15 @@ transform_test = transforms.Compose([
     transforms.ToTensor(),
 ])
 
-dataset_train = RolloutObservationDataset('datasets/carracing',
-                                          transform_train, train=True)
-dataset_test = RolloutObservationDataset('datasets/carracing',
-                                         transform_test, train=False)
+DATA = os.path.join(os.environ.get("SLURM_TMPDIR", "."), args.data_dir)
+# "test" below is the validation split: model selection never sees the test split
+dataset_train = RolloutObservationDataset(DATA, transform_train, args.buffer_size, split="train")
+dataset_test = RolloutObservationDataset(DATA, transform_test, args.buffer_size, split="val")
+gen = torch.Generator().manual_seed(args.seed)
 train_loader = torch.utils.data.DataLoader(
-    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=2)
+    dataset_train, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, generator=gen)
 test_loader = torch.utils.data.DataLoader(
-    dataset_test, batch_size=args.batch_size, shuffle=True, num_workers=2)
+    dataset_test, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
 
 
 model = VAE(3, LSIZE).to(device)
@@ -73,7 +85,7 @@ earlystopping = EarlyStopping('min', patience=30)
 # Reconstruction + KL divergence losses summed over all elements and batch
 def loss_function(recon_x, x, mu, logsigma):
     """ VAE loss function """
-    BCE = F.mse_loss(recon_x, x, size_average=False)
+    BCE = F.mse_loss(recon_x, x, reduction='sum')
 
     # see Appendix B from VAE paper:
     # Kingma and Welling. Auto-Encoding Variational Bayes. ICLR, 2014
@@ -88,7 +100,8 @@ def train(epoch):
     model.train()
     dataset_train.load_next_buffer()
     train_loss = 0
-    for batch_idx, data in enumerate(train_loader):
+    pbar = tqdm(train_loader, desc=f"Epoch {epoch:4d}", ncols=110, mininterval=5)
+    for data in pbar:
         data = data.to(device)
         optimizer.zero_grad()
         recon_batch, mu, logvar = model(data)
@@ -96,15 +109,8 @@ def train(epoch):
         loss.backward()
         train_loss += loss.item()
         optimizer.step()
-        if batch_idx % 20 == 0:
-            print('Train Epoch: {} [{}/{} ({:.0f}%)]\tLoss: {:.6f}'.format(
-                epoch, batch_idx * len(data), len(train_loader.dataset),
-                100. * batch_idx / len(train_loader),
-                loss.item() / len(data)))
-
-    print('====> Epoch: {} Average loss: {:.4f}'.format(
-        epoch, train_loss / len(train_loader.dataset)))
-
+        pbar.set_postfix(loss=f"{loss.item() / len(data):.3f}", refresh=False)
+    return train_loss / len(train_loader.dataset), pbar
 
 def test():
     """ One test epoch """
@@ -123,9 +129,8 @@ def test():
 
 # check vae dir exists, if not, create it
 vae_dir = join(args.logdir, 'vae')
-if not exists(vae_dir):
-    mkdir(vae_dir)
-    mkdir(join(vae_dir, 'samples'))
+os.makedirs(join(vae_dir, 'samples'), exist_ok=True)
+log_run(vae_dir, vars(args), args.seed)
 
 reload_file = join(vae_dir, 'best.tar')
 if not args.noreload and exists(reload_file):
@@ -143,8 +148,13 @@ if not args.noreload and exists(reload_file):
 cur_best = None
 
 for epoch in range(1, args.epochs + 1):
-    train(epoch)
+    train_loss, pbar = train(epoch)
     test_loss = test()
+    pbar.set_postfix(train=f"{train_loss:.3f}", test=f"{test_loss:.3f}",
+                     lr=f"{optimizer.param_groups[0]['lr']:.0e}")
+    pbar.close()
+    wandb.log({"epoch": epoch, "train/loss": train_loss, "test/loss": test_loss,
+               "lr": optimizer.param_groups[0]["lr"]}, step=epoch)
     scheduler.step(test_loss)
     earlystopping.step(test_loss)
 
@@ -172,7 +182,11 @@ for epoch in range(1, args.epochs + 1):
             sample = model.decoder(sample).cpu()
             save_image(sample.view(64, 3, RED_SIZE, RED_SIZE),
                        join(vae_dir, 'samples/sample_' + str(epoch) + '.png'))
+            wandb.log({"samples": wandb.Image(
+                join(vae_dir, 'samples/sample_' + str(epoch) + '.png'))}, step=epoch)
 
     if earlystopping.stop:
         print("End of Training because of early stopping at epoch {}".format(epoch))
         break
+
+wandb.finish()
