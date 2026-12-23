@@ -1,0 +1,14 @@
+{
+ "train": [],
+ "val": [],
+ "test": [
+  "rollouts/rollout_0000.npz"
+ ],
+ "meta": {
+  "split_seed": 0,
+  "src": "sample of pgm-sim-fresh",
+  "sigma": {
+   "rollouts/rollout_0000.npz": 0.10000000149011612
+  }
+ }
+}
