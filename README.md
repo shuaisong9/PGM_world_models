@@ -60,7 +60,17 @@ Run everything from the repo root. Python entry points run as modules (`python -
 5. Prediction error: `python -m experiments.exp9_rssm --logdir exp_dir --eval --rolling`, then `python -m analysis.fig_prediction`
 6. Tables: `python -m analysis.controller_analysis`
 
-**Duckietown.** Episodes are recorded in the Duckiematrix simulator by a noisy PD lane follower. Start the simulator in gym mode (`dts matrix run --standalone --gym -t 0.1`), then, in a Python 3.12 environment with `duckietown/requirements-collect.txt` and the system `libturbojpeg`:
+**Duckietown.** Episodes are recorded in the Duckiematrix simulator by a noisy PD lane follower.
+
+**Simulator setup.** Collection needs the Duckiematrix simulator running in gym (lock-step) mode at dt = 0.1 s (10 Hz):
+
+- Engine image `dt-duckiematrix:ente-amd64` and renderer 0.15.0, started with `dts matrix run --standalone --gym -t 0.1`.
+- The renderer needs a real display; we ran it on a desktop session, not under Xvfb.
+- The collector runs in a separate Python 3.12 environment with `duckietown/requirements-collect.txt`, plus the system `libturbojpeg`. If it isn't installed, copy it out of the engine image and point `LD_LIBRARY_PATH` at it.
+- Run the collector with `python -I` so this repo's `duckietown/` folder doesn't shadow the Duckietown SDK.
+- On our machine the simulator ran at about 12 steps/s, and replays were deterministic.
+
+Then collect:
 
 ```bash
 python -I duckietown/collect.py --out ~/duckietown/data/pgm-sim-v1 --frames 120000              # 240 episodes
