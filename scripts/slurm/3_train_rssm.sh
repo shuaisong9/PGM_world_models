@@ -17,7 +17,6 @@ tar -xzf ~/scratch/envs/pgm-env.tar.gz -C "$SLURM_TMPDIR"
 export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=rssm
 export WANDB_NAME=rssm-${SLURM_JOB_ID:-local}

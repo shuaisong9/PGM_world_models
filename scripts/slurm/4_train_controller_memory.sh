@@ -21,7 +21,6 @@ python -c "import sys, torch, pygame; print('python env:', sys.prefix); print('p
 
 MEMORY=${MEMORY:-original}   # original = exp_dir/mdrnn; otherwise a folder in exp_dir/memory/
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=controller
 export WANDB_NAME=controller_${MEMORY}-${SLURM_JOB_ID:-local}

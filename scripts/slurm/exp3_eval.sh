@@ -16,7 +16,6 @@ module load python/3.10
 module load cuda/12.4.1/cudnn
 source ~/scratch/envs/pgm-env/bin/activate
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_RUN_GROUP=exp3_markov_order
 export WANDB_JOB_TYPE=eval

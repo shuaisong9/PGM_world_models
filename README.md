@@ -39,7 +39,7 @@ The memory that predicts best, RSSM V+M, does not drive best: its car scores 344
 
 *Each model watches the start of a test episode, then has to imagine the road from the wheel commands alone. Labels in the animation: V+M (LSTM + MDN) is the MDN-LSTM, RSSM is the latent RSSM, KVAE frozen VAE is the latent KVAE, KVAE joint VAE is the KVAE V+M.*
 
-CarRacing can't tell us what a memory actually believes, because the game never reveals the car's true position. The Duckietown simulator does: it records where the robot sits in its lane (its offset and heading) at every frame. So we drop half of the camera frames, in blackouts of about one second, and check how well each memory still knows the robot's heading. A memory with a real belief should keep track of the robot while the camera is dark. We trained on 192 episodes, tested on 24 new ones, and used 3 seeds.
+CarRacing can't tell us what a memory actually believes, because the game never reveals the car's true position. The Duckietown simulator records where the robot sits in its lane (its offset and heading) at every frame. So we drop half of the camera frames, in blackouts of about one second, and check how well each memory still knows the robot's heading. A memory with a real belief should keep track of the robot while the camera is dark. We trained on 192 episodes, tested on 24 new ones, and used 3 seeds.
 
 ![Heading error under missing frames](docs/img/report/duckietown_prediction_and_error.png)
 
@@ -74,7 +74,7 @@ xvfb-run -a python -m evaluation.test_controller --logdir exp_dir
 
 Our experiments are jobs in `scripts/slurm/`. Submit them from the repo root with `sbatch scripts/slurm/<job>`.
 
-The jobs are set up for the Mila cluster: partition `long`, W&B account `dionessa`, and a packed environment in `~/scratch/envs/pgm-env.tar.gz`. Change those lines on another cluster.
+The jobs are set up for the Mila cluster: partition `long` and a packed environment in `~/scratch/envs/pgm-env.tar.gz`. Change those lines on another cluster. Runs log to your default W&B entity; set `WANDB_ENTITY` to log elsewhere.
 
 | Step | Jobs |
 |---|---|

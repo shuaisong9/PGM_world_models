@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 import wandb
 
 p = argparse.ArgumentParser()
-p.add_argument("--entity", default="dionessa")
+p.add_argument("--entity", default=None, help="W&B entity (default: your default entity)")
 p.add_argument("--project", default="pgm-world-models")
 p.add_argument("--group", default="controller")
 p.add_argument("--exclude", nargs="*",
@@ -40,7 +40,7 @@ os.makedirs(args.out, exist_ok=True)
 
 NAME_RE = re.compile(r"^controller_(.+)-(\d+)$")
 api = wandb.Api(timeout=60)
-runs = api.runs(f"{args.entity}/{args.project}", filters={"group": args.group})
+runs = api.runs(f"{args.entity or api.default_entity}/{args.project}", filters={"group": args.group})
 
 by_mem = {}
 for r in runs:
