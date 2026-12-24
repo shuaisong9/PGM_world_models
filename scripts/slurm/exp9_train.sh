@@ -24,7 +24,6 @@ module load cuda/12.4.1/cudnn
 tar -xzf ~/scratch/envs/pgm-env.tar.gz -C "$SLURM_TMPDIR"
 export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_RUN_GROUP=exp9_rssm
 VARIANTS=(pixel_scratch pixel_init latent_long)

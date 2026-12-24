@@ -26,7 +26,6 @@ export PATH="$VIRTUAL_ENV/bin:$PATH"
 VARIANTS=(frozen_k1 frozen_k8 joint_k1 joint_k8)
 V=${VARIANTS[$SLURM_ARRAY_TASK_ID]}
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_RUN_GROUP=exp8_kvae
 export WANDB_JOB_TYPE=train

@@ -23,7 +23,6 @@ export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
 python -c "import sys, torch, pygame; print('python env:', sys.prefix); print('pygame from:', pygame.__file__)"
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=eval_memory
 export WANDB_NAME=eval_memory-${SLURM_JOB_ID:-local}

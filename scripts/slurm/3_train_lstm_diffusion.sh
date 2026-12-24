@@ -14,7 +14,6 @@ module load python/3.10
 module load cuda/12.4.1/cudnn
 source ~/scratch/envs/pgm-env/bin/activate
 
-export WANDB_ENTITY=dionessa
 export WANDB_PROJECT=pgm-world-models
 export WANDB_JOB_TYPE=lstm_diffusion
 export WANDB_NAME=lstm_diffusion-${SLURM_JOB_ID:-local}

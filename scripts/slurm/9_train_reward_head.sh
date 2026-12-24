@@ -28,5 +28,5 @@ MEMORIES=(original original rssm    kvae_joint_k8_long rssm_long)
 TAUS=(1.0         1.15     1.0      1.0 1.0)
 i=$SLURM_ARRAY_TASK_ID
 LOGDIR=${LOGDIRS[$i]}; MEMORY=${MEMORIES[$i]}; TAU=${TAUS[$i]}
-export WANDB_ENTITY=dionessa WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=dream WANDB_NAME=reward_head_$MEMORY
+export WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=dream WANDB_NAME=reward_head_$MEMORY
 python -m train.train_reward_head --logdir "$LOGDIR" --memory "$MEMORY"

@@ -15,7 +15,7 @@ module load cuda/12.4.1/cudnn
 tar -xzf ~/scratch/envs/pgm-env.tar.gz -C "$SLURM_TMPDIR"
 export VIRTUAL_ENV="$SLURM_TMPDIR/pgm-env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
-export WANDB_ENTITY=dionessa WANDB_PROJECT=pgm-world-models
+export WANDB_PROJECT=pgm-world-models
 
 MODELS="original lstm_mdrnn ensemble5_lstm_mdrnn rssm"
 WANDB_RUN_GROUP=exp7_ood       WANDB_NAME=exp7_ood_rssm-${SLURM_JOB_ID} \

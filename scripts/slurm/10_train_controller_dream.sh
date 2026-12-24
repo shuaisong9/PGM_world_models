@@ -31,7 +31,7 @@ i=$SLURM_ARRAY_TASK_ID
 LOGDIR=${LOGDIRS[$i]}; MEMORY=${MEMORIES[$i]}; TAU=${TAUS[$i]}
 NAME=${MEMORY}_dream; [ "$TAU" != "1.0" ] && NAME=${NAME}_tau${TAU}
 NAME=${NAME}${SUFFIX:-}          # e.g. SUFFIX=_nocap: a separate controller folder, old results kept
-export WANDB_ENTITY=dionessa WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=controller_dream
+export WANDB_PROJECT=pgm-world-models WANDB_RUN_GROUP=controller_dream
 export WANDB_NAME=controller_${NAME}-${SLURM_JOB_ID}
 python -m train.traincontroller_dream --logdir "$LOGDIR" --memory "$MEMORY" --tau "$TAU" --name "$NAME" \
     --max_generations "${MAXGEN:-600}"      # MAXGEN=0: no limit (until CMA-ES stops or 950)
