@@ -3,12 +3,13 @@ IFT 6269 (Probabilistic Graphical Models) project, Université de Montréal and 
 
 Dionessa Biton, Mansi Maheshwari, Shima Shahfar, Shu Ai Song. 
 
-World Models (Ha & Schmidhuber, 2018) learns a vision model V that encodes frames, a memory M that predicts the next latent, and a linear controller C. We read V and M as a directed graphical model. That view shows two simplifications: V is trained without the dynamics, and M keeps a deterministic state with no belief over the hidden state. We swap in memories that do model a belief (RSSM, Kalman VAE, a linear-Gaussian state-space model) and ask two questions:
+World Models (Ha & Schmidhuber, 2018) learns a vision model V that encodes frames, a memory M that predicts the next latent, and a linear controller C. We read V and M as a directed graphical model. That view shows two simplifications: V is trained without the dynamics, and M keeps a deterministic state with no belief over the hidden state. We swap in memories that do model a belief (RSSM, Kalman VAE, a linear-Gaussian state-space model) and ask three questions:
 
-1. Does a memory with a better belief predict the world better?
-2. Does a better belief give a better controller?
+1. Is the dream good enough to train the controller?
+2. When camera frames are missing, does the model's belief still track the robot's lane pose?
+3. Does training V and M together give a better belief?
 
-We test this in CarRacing, where we can measure control, and in a Duckietown simulator, where we can measure the belief against the true lane pose.
+CarRacing answers the first, where we can measure control. A Duckietown simulator answers the other two, where we can measure the belief against the true lane pose.
 
 
 ![World Models as a directed graphical model](docs/img/report/graphical_model.png)
